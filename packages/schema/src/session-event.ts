@@ -1,5 +1,6 @@
 export * as SessionEvent from "./session-event.js"
 
+import { Question } from "./question.js"
 import { Schema } from "effect"
 import { optional } from "./schema.js"
 import { Event } from "./event.js"
@@ -199,6 +200,7 @@ export const Forked = Event.durable({
     ...Base,
     parentID: SessionID,
     boundary: SessionFork.Boundary,
+    question: Question.Revision.pipe(optional),
     instructions: Instruction.Values.pipe(optional),
     instructionEntries: InstructionEntry.Snapshot.pipe(optional),
   },
@@ -658,7 +660,7 @@ export namespace RevertEvent {
   export const Committed = Event.durable({
     type: "session.revert.committed",
     ...options,
-    schema: { ...Base, to: SessionMessage.ID },
+    schema: { ...Base, to: SessionMessage.ID, question: Question.Revision.pipe(optional) },
   })
 }
 

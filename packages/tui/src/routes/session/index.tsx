@@ -17,6 +17,8 @@ import { EOL, tmpdir } from "node:os"
 import { mkdir, writeFile } from "node:fs/promises"
 import { useRoute, useRouteData } from "../../context/route"
 import { createStore } from "solid-js/store"
+import { Question } from "@opencode/schema/question"
+import type { FormAnswer, FormInfo } from "@opencode/client"
 import { useData } from "../../context/data"
 import { SplitBorder } from "../../ui/border"
 import { useSessionLinks } from "../../ui/session-link"
@@ -24,14 +26,7 @@ import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { Spinner, SPINNER_FRAMES } from "../../component/spinner"
 import { PatchDiff } from "../../component/patch-diff"
 import { useTheme, useThemes } from "../../context/theme"
-import {
-  BoxRenderable,
-  ScrollBoxRenderable,
-  addDefaultParsers,
-  TextAttributes,
-  RGBA,
-  MouseEvent,
-} from "@opentui/core"
+import { BoxRenderable, ScrollBoxRenderable, addDefaultParsers, TextAttributes, RGBA, MouseEvent } from "@opentui/core"
 import { Prompt, type PromptRef } from "../../component/prompt"
 import {
   mediaHashFromUri,
@@ -214,6 +209,78 @@ export function Session(props: {
     )
   })
   const promptedPermissions = createMemo(() => (local.permission.mode === "autoaccept" ? [] : permissions()))
+  const [questionEditor, setQuestionEditor] = createSignal<{
+    form: FormInfo
+    reply: (answer: FormAnswer) => Promise<void>
+  }>()
+  const [savingAnswer, setSavingAnswer] = createSignal(false)
+
+  function questionActions(messageID: string, callID: string, mode?: "fork" | "revert") {
+    const message = data.session.message.get(sessionID, messageID)
+    if (message?.type !== "assistant" || !message.time.completed) return
+    const tool = message.content.find((part) => part.type === "tool" && part.id === callID)
+    const prior = tool?.type === "tool" && Question.answered(tool)
+    if (!prior) return
+    if (!mode) {
+      dialog.replace(() => (
+        <DialogSelect
+          title="Question Actions"
+          options={[
+            {
+              title: "Revert",
+              value: "revert",
+              description: "edit answers and undo later messages and file changes",
+              onSelect: () => questionActions(messageID, callID, "revert"),
+            },
+            {
+              title: "Fork",
+              value: "fork",
+              description: "edit answers in a new session",
+              onSelect: () => questionActions(messageID, callID, "fork"),
+            },
+          ]}
+        />
+      ))
+      return
+    }
+    const fields = prior.questions.map((question, i) => Question.toField(question, i, prior.answers[i]))
+    setQuestionEditor({
+      form: {
+        id: crypto.randomUUID(),
+        sessionID,
+        title: mode === "fork" ? "Fork from question" : "Revert to question",
+        fields: [fields[0], ...fields.slice(1)],
+      },
+      async reply(answer) {
+        if (savingAnswer()) return
+        setSavingAnswer(true)
+        try {
+          const answers = prior.questions.map((_, i) => {
+            const value = answer[`q${i}`]
+            return Array.isArray(value) ? [...value] : typeof value === "string" ? [value] : []
+          })
+          if (mode === "revert" && data.session.status(sessionID) === "running") {
+            await client.api.session.interrupt({ sessionID })
+            await client.api.experimental.session.wait({ sessionID })
+          }
+          const target = await client.api.session.reviseQuestion({
+            sessionID,
+            messageID,
+            mode,
+            revision: { callID, answers },
+            previous: prior.answers.map((row) => [...row]),
+          })
+          setQuestionEditor(undefined)
+          if (mode === "fork") navigate({ type: "session", sessionID: target.id })
+        } finally {
+          setSavingAnswer(false)
+        }
+      },
+    })
+    setComposer("open", false)
+    dialog.clear()
+  }
+
   const forms = createMemo(() => {
     const global = data.session.form.list("global", location()) ?? []
     if (session()?.parentID) return global
@@ -236,14 +303,17 @@ export function Session(props: {
     tab: undefined as string | undefined,
   })
   const composerVisible = createMemo(
-    () => promptedPermissions().length === 0 && (composer.open || (!!session()?.parentID && forms().length === 0)),
+    () =>
+      !questionEditor() &&
+      promptedPermissions().length === 0 &&
+      (composer.open || (!!session()?.parentID && forms().length === 0)),
   )
   props.onTerminalPicker?.(() => setComposer({ open: true, tab: "terminals" }))
   onCleanup(() => props.onTerminalPicker?.(undefined))
   createEffect(() => {
     if (props.promptMuted && composer.open) setComposer("open", false)
   })
-  const disabled = createMemo(() => promptedPermissions().length > 0 || forms().length > 0)
+  const disabled = createMemo(() => promptedPermissions().length > 0 || forms().length > 0 || !!questionEditor())
 
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
@@ -1080,7 +1150,9 @@ export function Session(props: {
       group: "Session",
       slash: { name: "timeline" },
       run: () => {
-        dialog.replace(() => <DialogTimeline sessionID={route.sessionID} onMove={jumpToMessage} />)
+        dialog.replace(() => (
+          <DialogTimeline onQuestion={questionActions} sessionID={route.sessionID} onMove={jumpToMessage} />
+        ))
       },
     },
     {
@@ -1091,6 +1163,7 @@ export function Session(props: {
       run: () => {
         dialog.replace(() => (
           <DialogFork
+            onQuestion={(id, call) => questionActions(id, call, "fork")}
             sessionID={route.sessionID}
             onMove={(messageID) => {
               if (!messageID) return
@@ -1286,7 +1359,9 @@ export function Session(props: {
       },
       run: () => {
         const lastAssistantMessage = messagesBeforeRevert().findLast(
-          (msg) => msg.type === "assistant" || (msg.type === "compaction" && msg.status === "completed" && msg.summary.trim() !== ""),
+          (msg) =>
+            msg.type === "assistant" ||
+            (msg.type === "compaction" && msg.status === "completed" && msg.summary.trim() !== ""),
         )
         if (!lastAssistantMessage) {
           toast.show({ message: "No assistant messages found", variant: "error" })
@@ -1487,6 +1562,7 @@ export function Session(props: {
     <context.Provider
       value={{
         anchors,
+        questionActions,
         groupExpanded,
         setGroupExpanded: (id, expanded, anchor) => {
           // A group that ends the transcript would open off screen while the reader follows the bottom.
@@ -1594,9 +1670,7 @@ export function Session(props: {
                   onMouseOut={() => setLatestHovered(false)}
                   onMouseUp={toBottom}
                 >
-                  <text
-                    fg={latestHovered() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}
-                  >
+                  <text fg={latestHovered() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}>
                     Jump to latest ↓
                   </text>
                 </box>
@@ -1634,6 +1708,17 @@ export function Session(props: {
                     }}
                   </Show>
                 </Match>
+                <Match when={questionEditor()} keyed>
+                  {(current) => (
+                    <FormPrompt
+                      form={current.form}
+                      onReply={current.reply}
+                      onCancel={() => {
+                        if (!savingAnswer()) setQuestionEditor(undefined)
+                      }}
+                    />
+                  )}
+                </Match>
                 <Match when={forms().length > 0}>
                   <Show when={forms()[0]?.id} keyed>
                     {(_) => {
@@ -1642,12 +1727,7 @@ export function Session(props: {
                     }}
                   </Show>
                 </Match>
-                <Match
-                  when={
-                    session() &&
-                    currentLocation.error?.location.directory === session()!.location.directory
-                  }
-                >
+                <Match when={session() && currentLocation.error?.location.directory === session()!.location.directory}>
                   <SessionLocationMissing
                     directory={session()!.location.directory}
                     projectID={session()!.projectID}
@@ -2013,7 +2093,11 @@ function SessionPartView(props: {
             />
           </Match>
           <Match when={item().type === "tool"}>
-            <ToolPart part={item() as SessionMessageAssistantTool} images={props.images} />
+            <ToolPart
+              messageID={props.partRef.messageID}
+              part={item() as SessionMessageAssistantTool}
+              images={props.images}
+            />
           </Match>
         </Switch>
       )}
@@ -2587,7 +2671,7 @@ function AssistantRetry(props: { retry: SessionMessageAssistant["retry"] }) {
 
 // Pending messages moved to individual tool pending functions
 
-function ToolPart(props: { part: SessionMessageAssistantTool; images?: boolean }) {
+function ToolPart(props: { messageID: string; part: SessionMessageAssistantTool; images?: boolean }) {
   const display = createMemo(() => toolDisplay(props.part.name))
 
   const toolprops = {
@@ -2650,7 +2734,7 @@ function ToolPart(props: { part: SessionMessageAssistantTool; images?: boolean }
         <TodoWrite {...toolprops} />
       </Match>
       <Match when={display() === "question"}>
-        <Question {...toolprops} />
+        <QuestionToolView {...toolprops} messageID={props.messageID} />
       </Match>
       <Match when={display() === "skill"}>
         <Skill {...toolprops} />
@@ -2951,9 +3035,7 @@ function BlockTool(props: BlockToolProps) {
               <Show
                 when={props.spinner}
                 fallback={
-                  <text
-                    fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
-                  >
+                  <text fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}>
                     {title()}
                   </text>
                 }
@@ -3153,11 +3235,7 @@ function ShellDisplay(props: {
           <Show
             when={isRunning()}
             fallback={
-              <text
-                fg={theme.text.base}
-                wrapMode={expanded() ? "word" : "char"}
-                maxHeight={expanded() ? undefined : 2}
-              >
+              <text fg={theme.text.base} wrapMode={expanded() ? "word" : "char"} maxHeight={expanded() ? undefined : 2}>
                 {limitedInput()}
               </text>
             }
@@ -3258,15 +3336,15 @@ function Read(props: ToolProps) {
         Read {pathFormatter.format(stringValue(props.input.path))}
         <Show when={props.input.offset !== undefined || props.input.limit !== undefined}>
           :{finiteNumber(props.input.offset) || 1}-
-          {props.input.limit ? (finiteNumber(props.input.offset) || 1) + (finiteNumber(props.input.limit) || 0) - 1 : ""}
+          {props.input.limit
+            ? (finiteNumber(props.input.offset) || 1) + (finiteNumber(props.input.limit) || 0) - 1
+            : ""}
         </Show>
       </InlineTool>
       <For each={loaded()}>
         {(filepath) => (
           <box paddingLeft={3}>
-            <text fg={theme.text.muted}>
-              ↳ Loaded {pathFormatter.format(filepath)}
-            </text>
+            <text fg={theme.text.muted}>↳ Loaded {pathFormatter.format(filepath)}</text>
           </box>
         )}
       </For>
@@ -3637,7 +3715,8 @@ function TodoWrite(props: ToolProps) {
   )
 }
 
-function Question(props: ToolProps) {
+function QuestionToolView(props: ToolProps & { messageID: string }) {
+  const ctx = use()
   const theme = useTheme()
   const questions = createMemo(() => parseQuestions(props.input.questions))
   const answers = createMemo(() => parseQuestionAnswers(props.metadata.answers))
@@ -3651,7 +3730,11 @@ function Question(props: ToolProps) {
   return (
     <Switch>
       <Match when={answers()}>
-        <BlockTool title="# Questions" part={props.part}>
+        <BlockTool
+          title="# Questions"
+          part={props.part}
+          onClick={() => ctx.questionActions?.(props.messageID, props.part.id)}
+        >
           <box gap={1}>
             <For each={questions()}>
               {(q, i) => (

@@ -35,15 +35,7 @@ export class CancelledError extends Schema.TaggedError<CancelledError>()("Questi
   }
 }
 
-export const toModelContent = (questions: ReadonlyArray<Question.Prompt>, answers: ReadonlyArray<Question.Answer>) => {
-  const formatted = questions
-    .map(
-      (question, index) =>
-        `"${question.question}"="${answers[index]?.length ? answers[index].join(", ") : "Unanswered"}"`,
-    )
-    .join(", ")
-  return `User has answered your questions: ${formatted}. You can now continue with the user's answers in mind.`
-}
+export const toModelContent = Question.toModelContent
 
 export const Plugin = {
   id: "opencode.tool.question",
@@ -78,8 +70,8 @@ export const Plugin = {
                         tool: { messageID: context.messageID, id: context.id },
                       },
                       fields: [
-                        toField(input.questions[0], 0),
-                        ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
+                        Question.toField(input.questions[0], 0),
+                        ...input.questions.slice(1).map((question, index) => Question.toField(question, index + 1)),
                       ],
                     })
                     .pipe(Effect.orDie),
@@ -112,19 +104,4 @@ export const Plugin = {
       )
       .pipe(Effect.orDie)
   }),
-}
-
-function toField(question: Question.Prompt, index: number): Form.Field {
-  return {
-    key: `q${index}`,
-    title: question.header,
-    description: question.question,
-    type: question.multiple === true ? "multiselect" : "string",
-    options: question.options.map((option) => ({
-      value: option.label,
-      label: option.label,
-      description: option.description,
-    })),
-    custom: true,
-  }
 }

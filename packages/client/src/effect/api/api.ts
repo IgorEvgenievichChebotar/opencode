@@ -13,6 +13,7 @@ import type { SessionMessage } from "@opencode/schema/session-message"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
 import type { PromptInput } from "@opencode/schema/prompt-input"
 import type { AgentAttachment } from "@opencode/schema/prompt"
+import type { Question } from "@opencode/schema/question"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import type { Money } from "@opencode/schema/money"
 import type { Form } from "@opencode/schema/form"
@@ -265,6 +266,18 @@ export type SessionCompactInput = {
 export type SessionCompactOutput = SessionInbox.Compaction
 export type SessionCompactOperation<E = never> = (input: SessionCompactInput) => Effect.Effect<SessionCompactOutput, E>
 
+export type SessionReviseQuestionInput = {
+  readonly sessionID: Session.ID
+  readonly messageID: SessionMessage.ID
+  readonly mode: "fork" | "revert"
+  readonly revision: Question.Revision
+  readonly previous: ReadonlyArray<Question.Answer>
+}
+export type SessionReviseQuestionOutput = Session.Info
+export type SessionReviseQuestionOperation<E = never> = (
+  input: SessionReviseQuestionInput,
+) => Effect.Effect<SessionReviseQuestionOutput, E>
+
 export type SessionRevertStageInput = {
   readonly sessionID: Session.ID
   readonly messageID: SessionMessage.ID
@@ -426,6 +439,7 @@ export interface SessionApi<E = never> {
   readonly synthetic: SessionSyntheticOperation<E>
   readonly shell: SessionShellOperation<E>
   readonly compact: SessionCompactOperation<E>
+  readonly reviseQuestion: SessionReviseQuestionOperation<E>
   readonly revert: {
     readonly stage: SessionRevertStageOperation<E>
     readonly clear: SessionRevertClearOperation<E>
@@ -780,6 +794,7 @@ export type ExperimentalSessionLogOutput =
             readonly sessionID: Session.ID
             readonly parentID: Session.ID
             readonly boundary: Session.ForkBoundary
+            readonly question?: Question.Revision | undefined
             readonly instructions?: { readonly [x: Instruction.Key]: Instruction.Hash } | undefined
             readonly instructionEntries?: InstructionEntry.Snapshot | undefined
           }
@@ -1397,7 +1412,11 @@ export type ExperimentalSessionLogOutput =
           readonly location?:
             | { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
             | undefined
-          readonly data: { readonly sessionID: Session.ID; readonly to: SessionMessage.ID }
+          readonly data: {
+            readonly sessionID: Session.ID
+            readonly to: SessionMessage.ID
+            readonly question?: Question.Revision | undefined
+          }
         }
       | {
           readonly id: Event.ID

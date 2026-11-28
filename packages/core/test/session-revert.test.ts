@@ -29,7 +29,14 @@ import { testEffect } from "./lib/effect"
 
 const it = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([Database.node, Bus.node, SessionProjector.node, SessionInbox.node, Session.node, LocationServiceMap.node]),
+    LayerNode.group([
+      Database.node,
+      Bus.node,
+      SessionProjector.node,
+      SessionInbox.node,
+      Session.node,
+      LocationServiceMap.node,
+    ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
       Global.node.replace(tempGlobalLayer),
@@ -119,3 +126,108 @@ describe("Session.revert files", () => {
     { timeout: 15_000 },
   )
 })
+
+it.live(
+  "revises the same question in a fork or in place with native file rollback",
+  () =>
+    Effect.gen(function* () {
+      const directory = (yield* tmpdirScoped()).path
+      const file = path.join(directory, "choice.txt")
+      yield* Effect.promise(async () => {
+        await Bun.write(file, "before")
+        await $`git init -q`.cwd(directory).quiet()
+        await $`git add choice.txt`.cwd(directory).quiet()
+      })
+      const sessions = yield* Session.Service
+      const bus = yield* Bus.Service
+      const db = yield* Database.Service
+      const parent = yield* sessions.create({ location: { directory: AbsolutePath.make(directory) } })
+      const sessionID = parent.id
+      yield* sessions.prompt({ sessionID, text: "Choose colours", resume: false })
+      yield* SessionInbox.promote(db.db, bus, sessionID, "steer")
+      yield* Effect.gen(function* () {
+        const plugins = yield* Plugin.Service
+        yield* plugins.awaitActivation
+        const snapshots = yield* Snapshot.Service
+        const before = yield* snapshots.capture()
+        if (!before) throw new Error("Missing initial snapshot")
+        const messageID = SessionMessage.ID.create()
+        const nextID = SessionMessage.ID.create()
+        const step = {
+          sessionID,
+          agent: Agent.defaultID,
+          model: { id: Model.ID.make("test"), providerID: Provider.ID.make("test") },
+          snapshot: before,
+          started: 0,
+        }
+        const finish = {
+          sessionID,
+          cost: Money.USD.zero,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        }
+        yield* bus.publish(SessionEvent.Step.Started, { ...step, assistantMessageID: messageID })
+        const ref = { sessionID, assistantMessageID: messageID, id: "colour-call" }
+        const questions = [
+          {
+            header: "Palette",
+            question: "Which colours?",
+            multiple: true,
+            options: [{ label: "blue", description: "Cool" }],
+          },
+          { header: "Name", question: "What name?", options: [] },
+        ]
+        const previous = [["blue"], ["first name"]]
+        const answers = [["blue", "violet"], ["new name"]]
+        yield* bus.publish(SessionEvent.Tool.Input.Started, { ...ref, name: "question" })
+        yield* bus.publish(SessionEvent.Tool.Called, { ...ref, executed: true, input: { questions } })
+        yield* bus.publish(SessionEvent.Tool.Success, {
+          ...ref,
+          executed: true,
+          metadata: { answers: previous },
+          content: [{ type: "text", text: "original" }],
+        })
+        yield* bus.publish(SessionEvent.Step.Ended, { ...finish, assistantMessageID: messageID, finish: "tool-calls" })
+        yield* bus.publish(SessionEvent.Step.Started, { ...step, assistantMessageID: nextID })
+        yield* Effect.promise(() => Bun.write(file, "after"))
+        const after = yield* snapshots.capture()
+        if (!after) throw new Error("Missing final snapshot")
+        yield* bus.publish(SessionEvent.Step.Ended, {
+          ...finish,
+          assistantMessageID: nextID,
+          finish: "stop",
+          snapshot: after,
+          files: yield* snapshots.files({ from: before, to: after }),
+        })
+        const revision = { callID: ref.id, answers }
+        for (const mode of ["fork", "revert"] as const) {
+          const target = yield* sessions.reviseQuestion({ sessionID, messageID, mode, revision, previous })
+          const history = yield* sessions.messages({ sessionID: target.id })
+          const step = history.find((msg) => msg.type === "assistant")
+          const part = step?.type === "assistant" && step.content.find((item) => item.type === "tool")
+          if (!part || part.state.status !== "completed") throw new Error("Missing revised question")
+          expect(part.state.input.questions).toEqual(questions)
+          expect(part.state.metadata?.answers).toEqual(answers)
+          expect(part.state.content).toEqual([
+            {
+              type: "text",
+              text: `User has answered your questions: "Which colours?"="blue, violet", "What name?"="new name". You can now continue with the user's answers in mind.`,
+            },
+          ])
+          expect(history.filter((msg) => msg.type === "assistant")).toHaveLength(1)
+          expect(target.id === parent.id).toBe(mode === "revert")
+          expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(mode === "fork" ? "after" : "before")
+          if (mode === "fork") {
+            const original = yield* sessions.message({ sessionID, messageID })
+            const tool = original?.type === "assistant" && original.content.find((item) => item.type === "tool")
+            expect(tool && tool.state.status === "completed" && tool.state.metadata?.answers).toEqual(previous)
+            expect(yield* sessions.message({ sessionID, messageID: nextID })).toBeDefined()
+          }
+        }
+        const stale = yield* sessions
+          .reviseQuestion({ sessionID, messageID, revision, previous, mode: "revert" })
+          .pipe(Effect.flip)
+        expect(stale._tag).toBe("Session.QuestionRevisionError")
+      }).pipe(Effect.provide(LocationServiceMap.Service.get(parent.location)))
+    }),
+  60_000,
+)

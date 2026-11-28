@@ -1,3 +1,4 @@
+import { Question } from "@opencode/schema/question"
 import { createMemo, createSignal, onMount, Show } from "solid-js"
 import { useData } from "../../context/data"
 import { useRoute } from "../../context/route"
@@ -10,7 +11,12 @@ import { errorMessage } from "../../util/error"
 import { Locale } from "../../util/locale"
 import { usePromptRestore } from "../../prompt/restore"
 
-export function DialogFork(props: { sessionID: string; messageID?: string; onMove?: (messageID?: string) => void }) {
+export function DialogFork(props: {
+  sessionID: string
+  onQuestion?: (messageID: string, callID: string) => void
+  messageID?: string
+  onMove?: (messageID?: string) => void
+}) {
   const data = useData()
   const dialog = useDialog()
   const client = useClient()
@@ -62,14 +68,32 @@ export function DialogFork(props: { sessionID: string; messageID?: string; onMov
     },
     ...data.session.message
       .list(props.sessionID)
-      .filter((message) => message.type === "user")
       .toReversed()
-      .map((message) => ({
-        title: message.text.replace(/\n/g, " "),
-        value: message.id,
-        footer: Locale.time(message.time.created),
-        onSelect: () => fork(message.id),
-      })),
+      .flatMap((message): DialogSelectOption<string>[] => {
+        if (message.type === "assistant" && message.time.completed && props.onQuestion)
+          return message.content.flatMap((part) => {
+            const prior = part.type === "tool" && Question.answered(part)
+            return part.type === "tool" && prior
+              ? [
+                  {
+                    title: prior.questions.map((q) => q.question).join(" · "),
+                    value: message.id + ":" + part.id,
+                    footer: "Question",
+                    onSelect: () => props.onQuestion?.(message.id, part.id),
+                  },
+                ]
+              : []
+          })
+        if (message.type !== "user") return []
+        return [
+          {
+            title: message.text.replace(/\n/g, " "),
+            value: message.id,
+            footer: Locale.time(message.time.created),
+            onSelect: () => fork(message.id),
+          },
+        ]
+      }),
   ])
 
   return (
@@ -81,7 +105,11 @@ export function DialogFork(props: { sessionID: string; messageID?: string; onMov
         </DialogLayout>
       }
     >
-      <DialogSelect onMove={(option) => props.onMove?.(option.value)} title="Fork session" options={options()} />
+      <DialogSelect
+        onMove={(option) => props.onMove?.(option.value?.split(":")[0])}
+        title="Fork session"
+        options={options()}
+      />
     </Show>
   )
 }

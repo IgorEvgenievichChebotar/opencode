@@ -1,3 +1,4 @@
+import { Question } from "@opencode/schema/question"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { SessionInbox } from "@opencode/schema/session-inbox"
 import { PromptInput } from "@opencode/schema/prompt-input"
@@ -540,6 +541,28 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             "Wait until the session's agent stops running in this server process. Returns at once when idle. Experimental: may change without compatibility guarantees.",
         }),
       ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.reviseQuestion", "/api/session/:sessionID/question/revise", {
+        params: { sessionID: Session.ID },
+        payload: Schema.Struct({
+          messageID: SessionMessage.ID,
+          mode: Schema.Literals(["fork", "revert"]),
+          revision: Question.Revision,
+          previous: Schema.Array(Question.Answer),
+        }),
+        success: Schema.Struct({ data: PublicSessionInfo }),
+        error: [MessageNotFoundError, SessionNotFoundError, SessionBusyError, InvalidRequestError, UnknownError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.reviseQuestion",
+            summary: "Resume from a revised question answer",
+            description:
+              "Fork through the question or revert later steps and their file changes, then resume with the revised tool result.",
+          }),
+        ),
     )
     .add(
       HttpApiEndpoint.post("session.revert.stage", "/api/session/:sessionID/revert/stage", {

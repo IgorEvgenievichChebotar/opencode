@@ -1,10 +1,11 @@
 export * as Session from "./session.js"
 export * from "./session/schema.js"
 
-import { DateTime, Effect, Layer, Context, Option, Stream } from "effect"
+import { DateTime, Effect, Layer, Context, Option, Semaphore, Stream } from "effect"
 import { LLMClient } from "@opencode/ai/effect"
 import { ListAnchor, ListCursor, ListFilter } from "@opencode/schema/session"
 import { and, desc, eq } from "drizzle-orm"
+import { Question } from "@opencode/schema/question"
 import { Project } from "./project.js"
 import { Model } from "@opencode/schema/model"
 import { Location } from "./location.js"
@@ -30,6 +31,7 @@ import { SessionRunner } from "./session/runner/index.js"
 import { SessionStore } from "./session/store.js"
 import { SessionExecution } from "./session/execution.js"
 import {
+  QuestionRevisionError,
   AttachmentError,
   BusyError,
   CompactionConflictError,
@@ -105,6 +107,7 @@ type CompactInput = Parameters<Session.Handle["compact"]>[0] & { sessionID: Sess
 
 type ForkInput = {
   sessionID: SessionSchema.ID
+  question?: { messageID: SessionMessage.ID; revision: Question.Revision }
   before?: SessionMessage.ID
 }
 
@@ -140,6 +143,22 @@ export interface Interface {
   readonly fork: (
     input: ForkInput,
   ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
+  readonly reviseQuestion: (input: {
+    sessionID: SessionSchema.ID
+    messageID: SessionMessage.ID
+    mode: "fork" | "revert"
+    revision: Question.Revision
+    previous: readonly Question.Answer[]
+  }) => Effect.Effect<
+    SessionSchema.Info,
+    | NotFoundError
+    | MessageNotFoundError
+    | BusyError
+    | ForkEmptyError
+    | QuestionRevisionError
+    | Snapshot.Error
+    | FileSystem.DirectoryNotFoundError
+  >
   readonly get: (sessionID: SessionSchema.ID) => Effect.Effect<SessionSchema.Info, NotFoundError>
   readonly environment: (input: {
     readonly sessionID: SessionSchema.ID
@@ -280,6 +299,8 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Se
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const revisionLock = yield* Semaphore.make(1)
+    const scope = yield* Effect.scope
     const app = yield* App.Service
     const database = yield* Database.Service
     const db = database.db
@@ -357,23 +378,21 @@ const layer = Layer.effect(
       }),
       fork: Effect.fn("Session.fork")(function* (input) {
         const parent = yield* result.get(input.sessionID)
+        const at = input.question?.messageID ?? input.before
         const boundary = yield* db
           .select({ id: SessionMessageTable.id })
           .from(SessionMessageTable)
           .where(
-            and(
-              eq(SessionMessageTable.session_id, input.sessionID),
-              input.before ? eq(SessionMessageTable.id, input.before) : undefined,
-            ),
+            and(eq(SessionMessageTable.session_id, input.sessionID), at ? eq(SessionMessageTable.id, at) : undefined),
           )
           .orderBy(desc(SessionMessageTable.seq))
           .limit(1)
           .get()
           .pipe(Effect.orDie)
-        if (!boundary && input.before)
+        if (!boundary && at)
           return yield* new MessageNotFoundError({
             sessionID: input.sessionID,
-            messageID: input.before,
+            messageID: at,
           })
         if (!boundary) return yield* new ForkEmptyError({ sessionID: input.sessionID })
         const sessionID = SessionSchema.ID.create()
@@ -395,6 +414,7 @@ const layer = Layer.effect(
             sessionID,
             parentID: parent.id,
             boundary: { type: input.before ? "before" : "through", messageID: boundary.id },
+            question: input.question?.revision,
             ...inherited,
           })
           .pipe(Effect.provideService(SessionBlob.ForkMedia, media))
@@ -409,6 +429,45 @@ const layer = Layer.effect(
         )
         return forked
       }),
+      reviseQuestion: Effect.fn("Session.reviseQuestion")(function* (input) {
+        const parent = yield* result.get(input.sessionID)
+        const message = yield* result.message(input)
+        if (!message) return yield* new MessageNotFoundError(input)
+        const part =
+          message.type === "assistant" && message.time.completed
+            ? message.content.find((item) => item.type === "tool" && item.id === input.revision.callID)
+            : undefined
+        const prior = part?.type === "tool" && Question.answered(part)
+        if (!prior || JSON.stringify(prior.answers) !== JSON.stringify(input.previous))
+          return yield* new QuestionRevisionError({
+            message: "The question changed or is still running. Reopen it to edit.",
+          })
+        if (
+          prior.questions.length !== input.revision.answers.length ||
+          prior.questions.some((q, i) => !q.multiple && input.revision.answers[i].length > 1)
+        )
+          return yield* new QuestionRevisionError({ message: "Answers do not match the original question." })
+        const target =
+          input.mode === "fork"
+            ? yield* result.fork({
+                sessionID: parent.id,
+                question: { messageID: input.messageID, revision: input.revision },
+              })
+            : yield* Effect.gen(function* () {
+                if (parent.revert)
+                  return yield* new QuestionRevisionError({ message: "Finish the pending revert first." })
+                yield* result.revert.stage({ sessionID: parent.id, messageID: input.messageID })
+                yield* bus.publish(SessionEvent.RevertEvent.Committed, {
+                  sessionID: parent.id,
+                  to: input.messageID,
+                  question: input.revision,
+                })
+                yield* transport.close(parent.id)
+                return yield* result.get(parent.id)
+              }).pipe(Effect.uninterruptible)
+        yield* execution.resume(target.id).pipe(Effect.ignore, Effect.forkIn(scope, { startImmediately: true }))
+        return target
+      }, revisionLock.withPermit),
       get: (sessionID) => sessions.forSession(sessionID).get(),
       environment: Effect.fn("Session.environment")(function* (input) {
         yield* result.get(input.sessionID)

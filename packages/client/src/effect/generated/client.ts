@@ -53,6 +53,8 @@ import type {
   SessionShellOutput,
   SessionCompactInput,
   SessionCompactOutput,
+  SessionReviseQuestionInput,
+  SessionReviseQuestionOutput,
   SessionRevertStageInput,
   SessionRevertStageOutput,
   SessionRevertClearInput,
@@ -627,6 +629,22 @@ const EndpointSessionCompact = (raw: RawClient["server.session"]) => (input: Ses
     ),
   )
 
+const EndpointSessionReviseQuestion = (raw: RawClient["server.session"]) => (input: SessionReviseQuestionInput) =>
+  preserveEffect<SessionReviseQuestionOutput>()(
+    raw["session.reviseQuestion"]({
+      params: { sessionID: input["sessionID"] },
+      payload: {
+        messageID: input["messageID"],
+        mode: input["mode"],
+        revision: input["revision"],
+        previous: input["previous"],
+      },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointSessionRevertStage = (raw: RawClient["server.session"]) => (input: SessionRevertStageInput) =>
   preserveEffect<SessionRevertStageOutput>()(
     raw["session.revert.stage"]({
@@ -792,6 +810,7 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   synthetic: EndpointSessionSynthetic(raw),
   shell: EndpointSessionShell(raw),
   compact: EndpointSessionCompact(raw),
+  reviseQuestion: EndpointSessionReviseQuestion(raw),
   revert: {
     stage: EndpointSessionRevertStage(raw),
     clear: EndpointSessionRevertClear(raw),

@@ -1,5 +1,6 @@
 export * as SessionProjector from "./projector.js"
 
+import { Question } from "@opencode/schema/question"
 import { castDraft, produce, type WritableDraft } from "immer"
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm"
 import { DateTime, Effect, Layer, Option, Schema, Stream } from "effect"
@@ -316,6 +317,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
 
     cursor = rows.at(-1)!.seq
   }
+  if (event.data.question) yield* reviseAnswer(db, event, forkedID(boundary.seq), event.data.question)
   if (copiedSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, copiedSeq)
   if (event.data.instructions)
     yield* InstructionState.initialize(db, event.data.sessionID, event.durable.seq, event.data.instructions)
@@ -344,6 +346,24 @@ type Writes = Pick<
   | "updateShell"
   | "updateCompaction"
 >
+
+function reviseAnswer(
+  db: DatabaseService,
+  event: typeof SessionEvent.Forked.Type | typeof SessionEvent.RevertEvent.Committed.Type,
+  messageID: SessionMessage.ID,
+  revision: Question.Revision,
+) {
+  return Effect.gen(function* () {
+    const writes = (yield* partRowsEnabled) ? partRowWrites(db, event) : messageWrites(db, event)
+    yield* writes.updateAssistantPart(messageID, { type: "tool", callID: revision.callID }, (part) => {
+      const prior = Question.answered(part)
+      if (!prior || part.state.status !== "completed")
+        throw new Error("Missing completed question at revision boundary")
+      part.state.metadata = { ...part.state.metadata, answers: revision.answers.map((answer) => [...answer]) }
+      part.state.content = [{ type: "text", text: Question.toModelContent(prior.questions, revision.answers) }]
+    })
+  })
+}
 
 function run(db: DatabaseService, event: MessageEvent) {
   return Effect.gen(function* () {
@@ -450,7 +470,7 @@ function run(db: DatabaseService, event: MessageEvent) {
 /** Assistant reads shared by both write paths; `decode` decides whether part rows are folded into `content`. */
 function assistantReads(
   db: DatabaseService,
-  event: MessageEvent,
+  event: MessageEvent | typeof SessionEvent.Forked.Type,
   decode: (row: MessageRow) => Effect.Effect<SessionMessage.Info>,
 ): Pick<Writes, "getCurrentAssistant" | "getAssistant"> {
   return {
@@ -499,7 +519,7 @@ function assistantReads(
  * event rewrites the whole message. A message whose parts already live in session_part (written with the flag on,
  * or by a newer release) is written into those rows, and its row keeps an empty envelope.
  */
-function messageWrites(db: DatabaseService, event: MessageEvent): Writes {
+function messageWrites(db: DatabaseService, event: MessageEvent | typeof SessionEvent.Forked.Type): Writes {
   const partRows = (messageID: SessionMessage.ID) =>
     db
       .select()
@@ -613,7 +633,7 @@ function messageWrites(db: DatabaseService, event: MessageEvent): Writes {
 }
 
 /** The default write path: each assistant part is its own session_part row. */
-function partRowWrites(db: DatabaseService, event: MessageEvent): Writes {
+function partRowWrites(db: DatabaseService, event: MessageEvent | typeof SessionEvent.Forked.Type): Writes {
   /**
    * The only place a legacy inline assistant row moves to session_part, called right before its parts are written.
    * `carry: false` drops the inline parts instead of copying them, for a write that replaces them all. Returns the
@@ -1158,10 +1178,13 @@ const layer = Layer.effectDiscard(
           .get()
           .pipe(Effect.orDie)
         if (!boundary) return yield* Effect.die(new Error(`Revert boundary message not found: ${event.data.to}`))
+        // A revised tool result belongs to the retained assistant step.
+        const firstRemoved = boundary.seq + (event.data.question ? 1 : 0)
+        if (event.data.question) yield* reviseAnswer(db, event, event.data.to, event.data.question)
         yield* db
           .delete(SessionMessageTable)
           .where(
-            and(eq(SessionMessageTable.session_id, event.data.sessionID), gte(SessionMessageTable.seq, boundary.seq)),
+            and(eq(SessionMessageTable.session_id, event.data.sessionID), gte(SessionMessageTable.seq, firstRemoved)),
           )
           .run()
           .pipe(Effect.orDie)
@@ -1170,14 +1193,14 @@ const layer = Layer.effectDiscard(
           .where(
             and(
               eq(SessionInboxTable.session_id, event.data.sessionID),
-              gte(SessionInboxTable.enqueued_seq, boundary.seq),
+              gte(SessionInboxTable.enqueued_seq, firstRemoved),
             ),
           )
           .run()
           .pipe(Effect.orDie)
         yield* setSession(db, event.data.sessionID, { revert: null, time_updated: event.created })
-        yield* InstructionState.rewind(db, event.data.sessionID, boundary.seq)
-        yield* SessionBlob.releaseFrom(db, event.data.sessionID, boundary.seq)
+        yield* InstructionState.rewind(db, event.data.sessionID, firstRemoved)
+        yield* SessionBlob.releaseFrom(db, event.data.sessionID, firstRemoved)
       }),
     )
     yield* bus.subscribe([SessionEvent.Step.Ended, SessionEvent.Step.Failed, SessionEvent.UsageRecorded]).pipe(

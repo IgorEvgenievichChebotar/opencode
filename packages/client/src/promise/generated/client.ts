@@ -47,6 +47,8 @@ import type {
   SessionShellOutput,
   SessionCompactInput,
   SessionCompactOutput,
+  SessionReviseQuestionInput,
+  SessionReviseQuestionOutput,
   SessionRevertStageInput,
   SessionRevertStageOutput,
   SessionRevertClearInput,
@@ -852,6 +854,23 @@ export function make(options: ClientOptions) {
             body: { id: input["id"], delivery: input["delivery"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404, 409],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      reviseQuestion: (input: SessionReviseQuestionInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: SessionReviseQuestionOutput }>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/question/revise`,
+            body: {
+              messageID: input["messageID"],
+              mode: input["mode"],
+              revision: input["revision"],
+              previous: input["previous"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409, 500],
             empty: false,
           },
           requestOptions,

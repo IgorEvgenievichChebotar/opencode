@@ -452,6 +452,22 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
+        "session.reviseQuestion",
+        Effect.fn(function* (ctx) {
+          return {
+            data: yield* session.reviseQuestion({ ...ctx.params, ...ctx.payload }).pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.MessageNotFoundError", missingMessage),
+              Effect.catchTag("Session.BusyError", busySession),
+              Effect.catchTag("Session.ForkEmptyError", (e) => new InvalidRequestError({ message: e.message })),
+              Effect.catchTag("Session.QuestionRevisionError", (e) => new InvalidRequestError({ message: e.message })),
+              Effect.catchTag("Snapshot.Error", failedSnapshot("revise question", ctx.params.sessionID)),
+              locationErrors,
+            ),
+          }
+        }),
+      )
+      .handle(
         "session.revert.stage",
         Effect.fn(function* (ctx) {
           yield* Effect.log("session.revert.stage", {

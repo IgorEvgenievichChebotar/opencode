@@ -1263,8 +1263,7 @@ export function createData(config: CreateDataInput) {
             error: event.data.error,
             input: typeof tool.state.input === "string" ? {} : tool.state.input,
             metadata: event.data.metadata,
-            content:
-              omitFiles() && event.data.content ? omitFileData(event.data.content) : event.data.content,
+            content: omitFiles() && event.data.content ? omitFileData(event.data.content) : event.data.content,
           }
           tool.executed = event.data.executed || tool.executed === true
           if (event.data.native) tool.native = { ...tool.native, ...event.data.native }
@@ -1373,6 +1372,13 @@ export function createData(config: CreateDataInput) {
       case "session.revert.committed":
         if (store.session.info[event.data.sessionID]) {
           setStore("session", "info", event.data.sessionID, "revert", undefined)
+        }
+        if (event.data.question) {
+          result.session.message.invalidate(event.data.sessionID)
+          refresh(() => result.session.message.sync(event.data.sessionID))
+          result.session.pending.invalidate(event.data.sessionID)
+          refresh(() => result.session.pending.sync(event.data.sessionID))
+          return
         }
         // The projector also deletes inbox items enqueued at or after the boundary without a cancel event.
         setStore(

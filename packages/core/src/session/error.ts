@@ -103,3 +103,10 @@ export class InboxConflictError extends Schema.TaggedError<InboxConflictError>()
 export class SkillNotFoundError extends Schema.TaggedError<SkillNotFoundError>()("Session.SkillNotFoundError", {
   skill: Skill.ID,
 }) {}
+
+export class QuestionRevisionError extends Schema.TaggedError<QuestionRevisionError>()(
+  "Session.QuestionRevisionError",
+  {
+    message: Schema.String,
+  },
+) {}

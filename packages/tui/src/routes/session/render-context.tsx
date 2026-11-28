@@ -18,6 +18,7 @@ export const context = createContext<{
    * resize listener per mounted component and grows with transcript length.
    */
   terminal: { width: number; height: number }
+  questionActions?: (messageID: string, callID: string) => void
   sessionID: string
   anchors: ReturnType<typeof createTimelineAnchors>
   /** Saved disclosure, falling back to the verbosity default for the group kind. */

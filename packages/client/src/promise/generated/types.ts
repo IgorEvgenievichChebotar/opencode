@@ -162,6 +162,8 @@ export type EventSeq = number
 
 export type WorkspaceID = string
 
+export type QuestionAnswer = Array<string>
+
 export type InstructionKey = string
 
 export type InstructionHash = string
@@ -708,6 +710,8 @@ export type InstructionEntrySnapshot = Array<{ key: InstructionEntryKey; value: 
 export type EventLogSynced = { type: "log.synced"; aggregateID: string; seq?: EventSeq }
 
 export type LocationRef = { directory: AbsolutePath; workspaceID?: WorkspaceID }
+
+export type QuestionRevision = { callID: string; answers: Array<QuestionAnswer> }
 
 export type SessionMessageAssistantText1 = { type: "text"; text: string; native?: SessionMessageNative1 }
 
@@ -1342,22 +1346,6 @@ export type SessionDeleted = {
   data: { sessionID: SessionID }
 }
 
-export type SessionForked = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.forked"
-  durable: { aggregateID: string; seq: EventSeq; version: 2 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    parentID: SessionID
-    boundary: SessionForkBoundary
-    instructions?: { [x: InstructionKey]: InstructionHash }
-    instructionEntries?: InstructionEntrySnapshot
-  }
-}
-
 export type SessionInboxDelivered = {
   id: EventID
   created: number
@@ -1730,16 +1718,6 @@ export type SessionRevertCleared = {
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: { sessionID: SessionID }
-}
-
-export type SessionRevertCommitted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.revert.committed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; to: SessionMessageID }
 }
 
 export type SessionUsageRecorded = {
@@ -2225,6 +2203,33 @@ export type ExperimentalMcpEvent = {
     cursor: string | null
     truncated?: boolean | undefined
   }
+}
+
+export type SessionForked = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.forked"
+  durable: { aggregateID: string; seq: EventSeq; version: 2 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    parentID: SessionID
+    boundary: SessionForkBoundary
+    question?: QuestionRevision
+    instructions?: { [x: InstructionKey]: InstructionHash }
+    instructionEntries?: InstructionEntrySnapshot
+  }
+}
+
+export type SessionRevertCommitted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.revert.committed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; to: SessionMessageID; question?: QuestionRevision }
 }
 
 export type SessionToolSuccess = {
@@ -3694,6 +3699,16 @@ export type SessionCompactInput = {
 }
 
 export type SessionCompactOutput = { data: SessionInboxCompaction }["data"]
+
+export type SessionReviseQuestionInput = {
+  readonly sessionID: string
+  readonly messageID: string
+  readonly mode: "fork" | "revert"
+  readonly revision: { readonly callID: string; readonly answers: ReadonlyArray<ReadonlyArray<string>> }
+  readonly previous: ReadonlyArray<ReadonlyArray<string>>
+}
+
+export type SessionReviseQuestionOutput = { data: SessionInfo }["data"]
 
 export type SessionRevertStageInput = {
   readonly sessionID: string
