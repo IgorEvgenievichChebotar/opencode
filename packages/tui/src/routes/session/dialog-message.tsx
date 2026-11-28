@@ -34,13 +34,17 @@ export function DialogMessage(props: { messageID: string; sessionID: string }) {
         {
           title: "Revert",
           value: "session.revert",
-          description: "undo messages and file changes",
+          description: "undo this step and later messages and file changes",
           onSelect: (dialog) => {
             const value = message()
             const { sessionID, messageID } = props
             // The composer changes only once the revert is staged, so a failed revert leaves the draft alone.
             void (async () => {
               const restored = value?.type === "user" ? await restorePrompt(value) : undefined
+              if (data.session.status(sessionID) === "running") {
+                await client.api.session.interrupt({ sessionID })
+                await client.api.experimental.session.wait({ sessionID })
+              }
               await client.api.session.revert.stage({ sessionID, messageID })
               if (restored) appendToSessionPrompt(sessionID, restored, renderer.widthMethod)
             })().catch((error) => toast.show({ message: errorMessage(error), variant: "error", duration: 5000 }))
@@ -76,10 +80,10 @@ export function DialogMessage(props: { messageID: string; sessionID: string }) {
         {
           title: "Fork",
           value: "session.fork",
-          description: "create a new session",
+          description: "create a session before this step",
           onSelect: (dialog) => {
             const value = message()
-            if (!value || value.type !== "user") return
+            if (!value) return
             dialog.replace(() => <DialogFork sessionID={props.sessionID} messageID={props.messageID} />)
           },
         },

@@ -2,7 +2,9 @@
 
 [Download the latest fork release for Linux or Windows x64](https://github.com/IgorEvgenievichChebotar/opencode/releases/latest). On Linux, you can also run [the one-time installer](script/install-question-history.sh) with Bash. On Windows, install the executable from the ZIP in the location used by your terminal. Both platforms require AVX2.
 
-Open an answered question from its card or `/timeline`, then choose **Fork** or **Revert**. Use **`/update`** in the terminal UI or **`opencode upgrade`** in the shell for subsequent releases. Builds with versions ending in `-question.N` use this repository’s release channel. The fork checks the stable upstream release every six hours. A merge conflict or a failed build leaves the last published release available.
+Use `/timeline` to choose a message or tool step and select **Fork** or **Revert**. The boundary is immediately before the selected step. Tools called together in one model step share its history boundary and filesystem snapshot. The `/fork` picker supports the same steps. After an interruption or failure, press **Enter** with an empty prompt to resume. Use `/resume-here` to continue from the current history, including after a fork or staged revert.
+
+Open an answered question from its card or `/timeline`, then choose **Fork** or **Revert**. Use **`/update`** in the terminal UI or **`opencode upgrade`** in the shell for subsequent releases. Builds with versions ending in `-question.N` use this repository's release channel. The fork checks the stable upstream release every six hours. A merge conflict or a failed build leaves the last published release available.
 
 <p align="center">
   <a href="https://opencode.ai">

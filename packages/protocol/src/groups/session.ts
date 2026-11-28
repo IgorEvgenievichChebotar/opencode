@@ -773,6 +773,18 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       ),
     )
     .add(
+      HttpApiEndpoint.post("session.resume", "/api/session/:sessionID/resume", {
+        params: { sessionID: Session.ID },
+        success: HttpApiSchema.NoContent,
+        error: [SessionNotFoundError, SessionBusyError],
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "session.resume",
+          summary: "Continue from the current history without a new prompt",
+        }),
+      ),
+    )
+    .add(
       HttpApiEndpoint.post("session.interrupt", "/api/session/:sessionID/interrupt", {
         params: { sessionID: Session.ID },
         query: {

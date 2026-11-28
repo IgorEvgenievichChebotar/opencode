@@ -44,7 +44,7 @@ jobs:
         run: bun test test/session-revert.test.ts test/tool-question.test.ts
       - name: Test Fork and Revert in the terminal
         working-directory: packages/tui
-        run: bun test test/session-question-revision.test.tsx test/session-fork-pending.test.tsx test/cli/tui/form.test.tsx test/session-interrupt-undo.test.tsx
+        run: bun test test/session-history.test.tsx test/session-question-revision.test.tsx test/session-fork-pending.test.tsx test/cli/tui/form.test.tsx test/session-interrupt-undo.test.tsx
       - name: Build and package
         run: |
           bun run packages/cli/script/build.ts --single --skip-install
@@ -53,7 +53,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then exe=opencode.exe; else exe=opencode; fi
           test "$("$bin/$exe" --version | tr -d '\r')" = "opencode v$OPENCODE_VERSION"
           MSYS2_ARG_CONV_EXCL=/openapi.json "$bin/$exe" api get /openapi.json --standalone > "$RUNNER_TEMP/schema.json"
-          node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(s.paths["/api/session/{sessionID}/question/revise"]?.post?.operationId!=="session.reviseQuestion") process.exit(1)' "$RUNNER_TEMP/schema.json"
+          node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(s.paths["/api/session/{sessionID}/question/revise"]?.post?.operationId!=="session.reviseQuestion" || s.paths["/api/session/{sessionID}/resume"]?.post?.operationId!=="session.resume") process.exit(1)' "$RUNNER_TEMP/schema.json"
           if [[ "$RUNNER_OS" == Windows ]]; then
             python -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED); z.write(sys.argv[2],"opencode.exe"); z.close()' "artifacts/opencode-$OPENCODE_TARGET.zip" "$bin/$exe"
           else

@@ -1,5 +1,5 @@
-import { Question } from "@opencode/schema/question"
-import { createMemo, createSignal, onMount, Show } from "solid-js"
+import { historyEntries } from "./history-entries"
+import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { useData } from "../../context/data"
 import { useRoute } from "../../context/route"
 import { useClient } from "../../context/client"
@@ -57,7 +57,12 @@ export function DialogFork(props: {
 
   onMount(() => {
     dialog.setSize("large")
-    if (props.messageID) void fork(props.messageID)
+    if (props.messageID) return void fork(props.messageID)
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    void data.session.message.loadMore(props.sessionID, { all: true, signal: controller.signal }).catch((error) => {
+      if (!controller.signal.aborted) toast.error(error)
+    })
   })
 
   const options = createMemo((): DialogSelectOption<string | undefined>[] => [
@@ -70,29 +75,16 @@ export function DialogFork(props: {
       .list(props.sessionID)
       .toReversed()
       .flatMap((message): DialogSelectOption<string>[] => {
-        if (message.type === "assistant" && message.time.completed && props.onQuestion)
-          return message.content.flatMap((part) => {
-            const prior = part.type === "tool" && Question.answered(part)
-            return part.type === "tool" && prior
-              ? [
-                  {
-                    title: prior.questions.map((q) => q.question).join(" · "),
-                    value: message.id + ":" + part.id,
-                    footer: "Question",
-                    onSelect: () => props.onQuestion?.(message.id, part.id),
-                  },
-                ]
-              : []
-          })
-        if (message.type !== "user") return []
-        return [
-          {
-            title: message.text.replace(/\n/g, " "),
-            value: message.id,
-            footer: Locale.time(message.time.created),
-            onSelect: () => fork(message.id),
-          },
-        ]
+        return historyEntries(message).map((entry) => ({
+          title: entry.title.replace(/\s+/g, " ").slice(0, 240),
+          value: entry.callID ? message.id + ":" + entry.callID : message.id,
+          description: entry.detail,
+          footer: message.type === "user" ? Locale.time(message.time.created) : entry.kind,
+          onSelect: () =>
+            entry.question && entry.callID && props.onQuestion
+              ? props.onQuestion(message.id, entry.callID)
+              : fork(message.id),
+        }))
       }),
   ])
 

@@ -273,6 +273,7 @@ export interface Interface {
   readonly wait: (id: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   readonly background: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
+  readonly requestResume: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | BusyError>
   readonly resume: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | SessionRunner.RunError>
   readonly interrupt: (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean }) => Effect.Effect<boolean>
   readonly synthetic: (
@@ -283,6 +284,7 @@ export interface Interface {
       sessionID: SessionSchema.ID
       messageID: SessionMessage.ID
       files?: boolean
+      retainBoundary?: boolean
     }) => Effect.Effect<
       SessionSchema.Revert,
       NotFoundError | MessageNotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError
@@ -456,7 +458,7 @@ const layer = Layer.effect(
             : yield* Effect.gen(function* () {
                 if (parent.revert)
                   return yield* new QuestionRevisionError({ message: "Finish the pending revert first." })
-                yield* result.revert.stage({ sessionID: parent.id, messageID: input.messageID })
+                yield* result.revert.stage({ sessionID: parent.id, messageID: input.messageID, retainBoundary: true })
                 yield* bus.publish(SessionEvent.RevertEvent.Committed, {
                   sessionID: parent.id,
                   to: input.messageID,
@@ -622,6 +624,14 @@ const layer = Layer.effect(
             ].join("\n"),
           })
           .pipe(Effect.catchTag("Session.SyntheticConflictError", Effect.die))
+      }),
+      requestResume: Effect.fn("Session.requestResume")(function* (sessionID) {
+        const current = yield* result.get(sessionID)
+        if (current.revert) {
+          yield* result.revert.commit(sessionID)
+          yield* transport.close(sessionID)
+        }
+        yield* execution.resume(sessionID).pipe(Effect.ignore, Effect.forkIn(scope, { startImmediately: true }))
       }),
       resume: (sessionID) => sessions.forSession(sessionID).resume(),
       synthetic: (input) => sessions.forSession(input.sessionID).synthetic(input),

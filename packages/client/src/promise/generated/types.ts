@@ -3759,6 +3759,10 @@ export type SessionGenerateInput = { readonly sessionID: string; readonly prompt
 
 export type SessionGenerateOutput = SessionGenerateResponse["data"]
 
+export type SessionResumeInput = { readonly sessionID: string }
+
+export type SessionResumeOutput = void
+
 export type SessionInterruptInput = { readonly sessionID: string; readonly resume?: boolean | undefined }
 
 export type SessionInterruptOutput = SessionInterruptResponse
