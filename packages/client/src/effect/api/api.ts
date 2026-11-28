@@ -350,10 +350,6 @@ export type SessionGenerateOperation<E = never> = (
   input: SessionGenerateInput,
 ) => Effect.Effect<SessionGenerateOutput, E>
 
-export type SessionResumeInput = { readonly sessionID: Session.ID }
-export type SessionResumeOutput = void
-export type SessionResumeOperation<E = never> = (input: SessionResumeInput) => Effect.Effect<SessionResumeOutput, E>
-
 export type SessionInterruptInput = { readonly sessionID: Session.ID; readonly resume?: boolean | undefined }
 export type SessionInterruptOutput = { readonly interrupted: boolean }
 export type SessionInterruptOperation<E = never> = (
@@ -457,7 +453,6 @@ export interface SessionApi<E = never> {
     readonly update: SessionInboxUpdateOperation<E>
   }
   readonly generate: SessionGenerateOperation<E>
-  readonly resume: SessionResumeOperation<E>
   readonly interrupt: SessionInterruptOperation<E>
   readonly background: SessionBackgroundOperation<E>
   readonly message: { readonly get: SessionMessageGetOperation<E> }

@@ -631,18 +631,6 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
-        "session.resume",
-        Effect.fn(function* (ctx) {
-          yield* session
-            .requestResume(ctx.params.sessionID)
-            .pipe(
-              Effect.catchTag("Session.NotFoundError", missingSession),
-              Effect.catchTag("Session.BusyError", busySession),
-            )
-          return HttpApiSchema.NoContent.make()
-        }),
-      )
-      .handle(
         "session.interrupt",
         Effect.fn(function* (ctx) {
           yield* requireSession(ctx.params.sessionID)

@@ -174,22 +174,6 @@ export function Session(props: {
   const theme = useTheme()
   const promptRef = usePromptRef()
   const session = createMemo(() => data.session.get(route.sessionID))
-  const canResume = () =>
-    !!session() &&
-    data.session.status(sessionID) === "idle" &&
-    (data.session.message.more(sessionID) || messagesBeforeRevert().some((m) => m.type === "user"))
-  const resumeOnEnter = () =>
-    canResume() && (session()?.outcome === "interrupted" || session()?.outcome === "failed" || !!session()?.revert)
-  async function resumeSession() {
-    if (!canResume()) return false
-    try {
-      await client.api.session.resume({ sessionID })
-      return true
-    } catch (error) {
-      toast.error(error)
-      return false
-    }
-  }
   const messages = () => data.session.message.list(route.sessionID)
   const messageIndexes = createMemo(() => new Map(messages().map((message, index) => [message.id, index])))
   const legacy = createMemo(() => SessionTurn.legacy(messages()))
@@ -1161,17 +1145,6 @@ export function Session(props: {
       },
     },
     {
-      title: "Resume session",
-      id: "session.resume",
-      group: "Session",
-      slash: { name: "resume-here" },
-      enabled: canResume(),
-      run: () => {
-        dialog.clear()
-        void resumeSession()
-      },
-    },
-    {
       title: "Jump to message",
       id: "session.timeline",
       group: "Session",
@@ -1769,12 +1742,10 @@ export function Session(props: {
                     onSubmit={() => {
                       if (config.session?.submit_scroll !== "keep") toBottom()
                     }}
-                    resumeHint={resumeOnEnter() && !queuedPrompts().length}
-                    onEmptySubmit={async (mode) => {
+                    onEmptySubmit={async () => {
                       const next = queuedPrompts()[0]
-                      if (next) return mutatePending("steer", next.id)
-                      if (mode === "normal" && resumeOnEnter()) return resumeSession()
-                      return false
+                      if (!next) return false
+                      return mutatePending("steer", next.id)
                     }}
                     sessionID={route.sessionID}
                   />
