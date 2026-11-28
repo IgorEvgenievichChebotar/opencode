@@ -59,6 +59,17 @@ jobs:
           else
             tar -C "$bin" -czf "artifacts/opencode-$OPENCODE_TARGET.tar.gz" opencode
           fi
+      - name: Exercise the native updater on a disposable executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [[ $previous =~ ^v[0-9]+\.[0-9]+\.[0-9]+-question\.[0-9]+$ ]] || exit 0
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=opencode.exe; else exe=opencode; fi
+          probe=$(mktemp -d)
+          cp "packages/cli/dist/cli-$OPENCODE_TARGET/bin/$exe" "$probe/$exe"
+          "$probe/$exe" upgrade "$previous"
+          test "$("$probe/$exe" --version | tr -d '\r')" = "opencode $previous"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: package-${{ matrix.target }}

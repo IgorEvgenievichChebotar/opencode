@@ -35,12 +35,21 @@ jobs:
             git merge --no-ff --no-commit "$upstream" || test -f .git/MERGE_HEAD
             # CI and release credentials belong to the fork. Keep its workflow definitions.
             git restore --source=HEAD --staged --worktree -- .github/workflows
+            # The client is generated from the merged protocol. Resolve changes to generated
+            # files by running the generator, even when both sides touched the same endpoint.
+            generated=(packages/client/src/effect/api packages/client/src/effect/generated packages/client/src/promise/generated)
+            git restore --source="$upstream" --staged --worktree -- "${generated[@]}"
             test -z "$(git diff --name-only --diff-filter=U)" || { git diff --name-only --diff-filter=U; exit 1; }
+            pm=$(node -p "require('./package.json').packageManager")
+            [[ "$pm" =~ ^bun@[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            npm exec --yes --package="$pm" --call 'bun install --frozen-lockfile && cd packages/client && bun run generate'
+            git add -- "${generated[@]}"
+            git diff --cached --check
             git commit -m "chore: merge upstream v$version"
             git push origin HEAD:question-history
           fi
           # A push made with GITHUB_TOKEN does not trigger another push workflow.
-          state=$(gh run list --workflow question-history-release.yml --commit "$(git rev-parse HEAD)" --limit 1 --json status,conclusion --jq '.[0] | .conclusion // .status // ""')
+          state=$(gh run list --workflow question-history-release.yml --commit "$(git rev-parse HEAD)" --limit 1 --json status,conclusion --jq '.[0] | if .status == "completed" then .conclusion else .status // "" end')
           case "$state" in
             success|queued|in_progress) ;;
             *) gh workflow run question-history-release.yml --ref question-history ;;
