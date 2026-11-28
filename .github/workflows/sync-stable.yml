@@ -1,0 +1,47 @@
+name: Sync stable OpenCode
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-stable-opencode
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'IgorEvgenievichChebotar/opencode' && github.ref == 'refs/heads/question-history'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: question-history
+          fetch-depth: 0
+      - name: Merge the published stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(curl --retry 3 -fsSL 'https://registry.npmjs.org/@opencode%2fcli/latest' | jq -er .version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --no-tags https://github.com/anomalyco/opencode.git "refs/tags/v$version"
+          upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
+          if ! git merge-base --is-ancestor "$upstream" HEAD; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git merge --no-ff --no-commit "$upstream" || test -f .git/MERGE_HEAD
+            # CI and release credentials belong to the fork. Keep its workflow definitions.
+            git restore --source=HEAD --staged --worktree -- .github/workflows
+            test -z "$(git diff --name-only --diff-filter=U)" || { git diff --name-only --diff-filter=U; exit 1; }
+            git commit -m "chore: merge upstream v$version"
+            git push origin HEAD:question-history
+          fi
+          # A push made with GITHUB_TOKEN does not trigger another push workflow.
+          state=$(gh run list --workflow question-history-release.yml --commit "$(git rev-parse HEAD)" --limit 1 --json status,conclusion --jq '.[0] | .conclusion // .status // ""')
+          case "$state" in
+            success|queued|in_progress) ;;
+            *) gh workflow run question-history-release.yml --ref question-history ;;
+          esac

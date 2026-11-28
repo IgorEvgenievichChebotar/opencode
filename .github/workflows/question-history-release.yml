@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - name: Set fork version
-        run: echo "OPENCODE_VERSION=$(node -p "require('./package.json').version")+question.${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
+        run: echo "OPENCODE_VERSION=$(node -p "require('./package.json').version")-question.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
       - name: Test answer revision and file rollback
         working-directory: packages/core
         run: bun test test/session-revert.test.ts test/tool-question.test.ts
@@ -85,7 +85,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(node -p "require('../package.json').version")+question.${GITHUB_SHA:0:12}
+          version=$(node -p "require('../package.json').version")-question.${GITHUB_RUN_NUMBER}
           tag="v$version"
           sha256sum opencode-linux-x64.tar.gz opencode-windows-x64.zip > SHA256SUMS
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -93,5 +93,5 @@ jobs:
           fi
           if [[ $(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft) == true ]]; then
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber opencode-linux-x64.tar.gz opencode-windows-x64.zip SHA256SUMS
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           fi

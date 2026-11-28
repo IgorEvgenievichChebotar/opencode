@@ -1,3 +1,4 @@
+import { forkUpdates, latestForkVersion, installForkVersion } from "./fork-update"
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { EffectFlock } from "@opencode/util/effect-flock"
@@ -257,7 +258,10 @@ const make = Effect.gen(function* () {
     if (installedWinget) return "winget"
     if (!installedPackage || installedOwner) return
 
-    const parts = executable.toLowerCase().split(path.sep).map((part) => part.replace(/^\./, ""))
+    const parts = executable
+      .toLowerCase()
+      .split(path.sep)
+      .map((part) => part.replace(/^\./, ""))
     const checks: Array<{ method: Method; command: string[] }> = [
       { method: "npm", command: [npm, "list", "-g", "--depth=0", ...npmPrefixArgs, installedPackage] },
       { method: "pnpm", command: ["pnpm", "list", "-g", "--depth=0", installedPackage] },
@@ -399,11 +403,13 @@ const make = Effect.gen(function* () {
   })
 
   const latest = (selected?: Method) =>
-    (selected ? Effect.succeed(selected) : method()).pipe(
-      Effect.flatMap((method) =>
-        method === "winget" ? wingetVersion() : release(method).pipe(Effect.map((data) => data.version)),
-      ),
-    )
+    forkUpdates
+      ? Effect.tryPromise(latestForkVersion)
+      : (selected ? Effect.succeed(selected) : method()).pipe(
+          Effect.flatMap((method) =>
+            method === "winget" ? wingetVersion() : release(method).pipe(Effect.map((data) => data.version)),
+          ),
+        )
 
   const managedError = (owner: { name: string; command: string }, target: string) =>
     new UpgradeError({
@@ -483,6 +489,17 @@ const make = Effect.gen(function* () {
   const upgrade = Effect.fnUntraced(function* (method: Method, input: string) {
     if (!parseReleaseVersion(input)) return yield* Effect.fail(new Error(`Invalid version: ${input}`))
     const version = input.trim().replace(/^v/, "")
+    if (forkUpdates)
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* flock.acquire("cli-upgrade", undefined, { timeoutMs: Duration.toMillis("15 minutes") })
+          if (process.platform === "win32")
+            yield* RetainedImage.retain(path.dirname(executable), "upgrade").pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+            )
+          yield* Effect.tryPromise(() => installForkVersion(executable, version))
+        }),
+      )
     const packageName =
       method === "winget"
         ? wingetPackage
@@ -635,7 +652,7 @@ const make = Effect.gen(function* () {
   })
 
   const install = Effect.fnUntraced(function* (version: string) {
-    const detected = yield* method()
+    const detected = forkUpdates ? "curl" : yield* method()
     if (!detected) {
       yield* Effect.logWarning("update skipped: installation method not found")
       return false
@@ -665,7 +682,7 @@ const make = Effect.gen(function* () {
         type: "unavailable" as const,
         message: "This build runs from a source checkout. Use an installed OpenCode release to check for updates.",
       }
-    const detected = yield* method()
+    const detected = forkUpdates ? "curl" : yield* method()
     if (!detected && installedOwner) {
       const data = yield* release("npm")
       if (action(OPENCODE_VERSION, data.version, "auto") === "none") return undefined

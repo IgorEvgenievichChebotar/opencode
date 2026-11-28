@@ -1,3 +1,4 @@
+import { forkUpdates } from "../../services/fork-update"
 import { intro, log, outro, spinner } from "@clack/prompts"
 import { Effect, Option } from "effect"
 import { Commands } from "../commands"
@@ -13,14 +14,14 @@ export default Runtime.handler(
     function* (input) {
       intro("Upgrade")
       const updater = yield* Updater.Service
-      const method = Option.getOrUndefined(input.method) ?? (yield* updater.method())
+      const method = forkUpdates ? "curl" : (Option.getOrUndefined(input.method) ?? (yield* updater.method()))
       if (!method)
         return yield* Effect.fail(
           (yield* updater.managed(Option.getOrUndefined(input.target))) ??
             new Error("Could not detect the installation method. Pass --method to choose how to upgrade OpenCode."),
         )
 
-      log.info(`Using method: ${method}`)
+      log.info(`Using method: ${forkUpdates ? "GitHub Releases (Question History)" : method}`)
       const target = Option.getOrUndefined(input.target) ?? (yield* updater.latest(method))
       const version = target.trim().replace(/^v/, "")
       if (version === OPENCODE_VERSION) {
