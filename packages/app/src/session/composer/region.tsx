@@ -29,6 +29,7 @@ import { useWorkspaceLocation } from "@/workspaces/location"
 import { requireServerKey, sessionHref } from "@/shell/routes/session"
 import { useComposerCommands } from "@/composer/commands"
 import { useSessionCommands } from "../commands/use-session-commands"
+import { DialogQuestionRevision } from "../commands/question-revision-dialog"
 import type { SessionModel } from "../model"
 import type { SessionScreenLayout } from "../screen-layout"
 import { syncPromptModel } from "../session-model-helpers"
@@ -42,6 +43,9 @@ import { SessionGoLimitTray } from "./go-limit-tray"
 import { SessionFreeLimitPanel, useFreeLimit } from "./free-limit-panel"
 import { reuseActivityItems, SessionActivityChips, type SessionActivityItem } from "./activity-chips"
 import { SessionComposerLane, useComposerLaneAlignment } from "./composer-lane"
+import { Button } from "@opencode/ui/button"
+import { useI18n } from "@opencode/ui/context/i18n"
+import { Icon } from "@opencode/ui/icon"
 import { SessionTodoPill } from "./todo-pill"
 import { sessionTodos, todoFinished } from "./todos"
 import { useOpenSessionRoute } from "../session-identity-header"
@@ -246,6 +250,10 @@ export function createActiveSessionRegion(input: {
 
   const fork = useSessionFork()
   const forkMessage: NonNullable<SessionUserActions["fork"]> = (target) => fork(target).then(() => undefined)
+  const reviseQuestion: NonNullable<SessionUserActions["reviseQuestion"]> = (item) => {
+    dialog.show(() => <DialogQuestionRevision input={item} />)
+  }
+  const resumeSession: NonNullable<SessionUserActions["resume"]> = (target) => revert.resume(target.sessionID)
 
   const recalled = new Set<string>()
 
@@ -416,6 +424,8 @@ export function createActiveSessionRegion(input: {
         createTimelineActions(view, {
           revert: revertMessage,
           fork: forkMessage,
+          reviseQuestion,
+          resume: resumeSession,
           pending: pendingSteer,
           chooseModel: () => command.trigger("model.choose"),
           openAttachment,
@@ -600,6 +610,18 @@ export function ActiveSessionComposerRegion(props: {
   }
 
   const freeLimit = useFreeLimit(() => props.model.composer.model.paid)
+  const command = useCommand()
+  const i18n = useI18n()
+  const revertState = createMemo(() => {
+    const id = props.session.data.revertMessageID()
+    if (!id) return undefined
+    const reverted = props.session.history.messages().filter((item) => item.id >= id)
+    return {
+      id,
+      steps: reverted.length,
+      files: props.session.data.info()?.revert?.files?.length ?? 0,
+    }
+  })
 
   return (
     <SessionComposerRegion
@@ -640,6 +662,29 @@ export function ActiveSessionComposerRegion(props: {
             <SessionPluginPills session={props.view()} screen={props.screen} alignment={alignment} />
           </SessionComposerLane>
           <SessionQueuePanel queue={props.model.queue} hidden={props.model.region.state.blocked()} />
+          <Show when={!props.session.data.working() ? revertState() : undefined}>
+            {(reverted) => (
+              <div class="mb-2 flex items-center justify-between gap-3 rounded-xl border border-v2-border-border-base bg-v2-background-bg-layer-01 px-3 py-2 text-13-regular text-v2-text-text-muted">
+                <span class="truncate">
+                  {reverted().steps} {reverted().steps === 1 ? "step" : "steps"} reverted
+                </span>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="small"
+                    variant="outline"
+                    onClick={() => command.trigger("session.resume")}
+                  >
+                    <Icon name="arrow-up" size="small" />
+                    {i18n.t("ui.message.resumeHere")}
+                  </Button>
+                  <Button size="small" variant="ghost" onClick={() => command.trigger("session.redo")}>
+                    <Icon name="reset" size="small" />
+                    {language.t("command.session.redo")}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Show>
           <SessionGoLimitTray
             sessionID={props.session.identity.params.id}
             selection={() => props.model.composer.model.selection}

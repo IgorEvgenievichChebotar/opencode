@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 import { pipeline } from "node:stream/promises"
 import { OPENCODE_VERSION } from "../version"
 
-const repo = "IgorEvgenievichChebotar/opencode"
+const repo = "igorch-dev/opencode"
 const pattern = /^\d+\.\d+\.\d+-question\.\d+$/
 export const forkUpdates = pattern.test(OPENCODE_VERSION)
 const execute = promisify(execFile)

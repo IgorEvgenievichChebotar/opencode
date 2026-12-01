@@ -23,7 +23,7 @@ import {
   type SessionRevertOperation,
   type SessionRevertState,
 } from "./revert-machine"
-import { selectSessionUserMessages, selectUnansweredPrompt } from "./session-domain"
+import { selectUnansweredPrompt } from "./session-domain"
 
 const IDLE = createSessionRevertState()
 
@@ -49,7 +49,7 @@ export function createSessionRevert(input: {
     const sessionID = input.session.identity.params.id
 
     return viewSessionRevert((sessionID && sessions()[sessionID]) || IDLE, {
-      messages: input.session.history.userMessages(),
+      messages: input.session.history.messages(),
       revertMessageID: input.session.data.revertMessageID(),
     })
   })
@@ -91,7 +91,7 @@ export function createSessionRevert(input: {
   }
 
   const snapshot = (sessionID: string) => {
-    const messages = selectSessionUserMessages(data.session.message.list(sessionID))
+    const messages = data.session.message.list(sessionID)
 
     return {
       messages,
@@ -133,7 +133,7 @@ export function createSessionRevert(input: {
     if (effect.type === "draft.restoreMessage") {
       const target = targets.get(sessionID)
 
-      if (target) restore(target, effect.message, effect.prompt)
+      if (target && effect.message.type === "user") restore(target, effect.message, effect.prompt)
 
       return
     }
@@ -235,7 +235,10 @@ export function createSessionRevert(input: {
     if (operation.type === "withdraw") {
       // The cancel releases the prompt's blob refs and sweeps blobs nothing else references, so the draft takes
       // local copies of its media first; if they cannot load, the prompt stays queued.
-      const restored = await pinPromptMedia(messageDraft(operation.message, target.directory))
+      const restored =
+        operation.message.type === "user"
+          ? await pinPromptMedia(messageDraft(operation.message, target.directory))
+          : clonePrompt(target.composer.current())
       signal.throwIfAborted()
       await server.api.session.inbox.cancel({ sessionID, inboxID: operation.message.id }, { signal })
 
@@ -321,6 +324,15 @@ export function createSessionRevert(input: {
     /** Puts a sent prompt back in the composer without rewinding the Session. */
     recall: (message: SessionMessageUser) =>
       restore({ composer: prompt.capture(), directory: location().directory }, message),
+    resume: async (sessionID = input.session.identity.params.id) => {
+      if (!sessionID) return
+      await server.api.session.resume({ sessionID }).catch((cause: unknown) => {
+        showToast({
+          title: language.t("common.requestFailed"),
+          description: cause instanceof Error ? cause.message : String(cause),
+        })
+      })
+    },
     canUndo: () => !!input.session.identity.params.id && view().canUndo,
     canRedo: () => !!input.session.identity.params.id && view().canRedo,
   }

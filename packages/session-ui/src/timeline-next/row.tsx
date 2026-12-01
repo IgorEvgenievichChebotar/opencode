@@ -130,6 +130,12 @@ export function createNextTimelineRowRenderer(input: {
     }
   })
 
+  const nextMessageID = (messageID: string) => {
+    const { messages, indexes } = turns()
+    const index = indexes.get(messageID)
+    return index === undefined ? undefined : messages[index + 1]?.id
+  }
+
   const patchOwners = createMemo(() => {
     const owners = new Map<string, string>()
     const rows = input.projection.rows()
@@ -376,7 +382,16 @@ export function createNextTimelineRowRenderer(input: {
               {
                 type: "text",
                 id: ref.partID,
-                render: () => <AssistantContent message={message} content={content} contentID={ref.partID} />,
+                render: () => (
+                  <AssistantContent
+                    message={message}
+                    content={content}
+                    contentID={ref.partID}
+                    sessionID={input.sessionID()}
+                    nextMessageID={nextMessageID(message.id)}
+                    actions={input.actions}
+                  />
+                ),
               },
             ]
 
@@ -699,6 +714,9 @@ export function createNextTimelineRowRenderer(input: {
                 message={message()}
                 content={content()}
                 contentID={ref()!.partID}
+                sessionID={input.sessionID()}
+                nextMessageID={nextMessageID(message().id)}
+                actions={input.actions}
                 showAssistantCopyPartID={copyContentID(row().userMessageID)}
                 keepCopyVisible={latestCopyTurn() === row().userMessageID}
                 turnDurationMs={duration(row().userMessageID)}

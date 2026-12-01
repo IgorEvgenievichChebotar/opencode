@@ -16,6 +16,7 @@ import { use } from "./render-context"
 import { generateThinkingSyntax } from "./thinking-syntax"
 import { canonicalToolName } from "../../util/tool-display"
 import { useSessionLinks } from "../../ui/session-link"
+import { clickedLink } from "../../ui/link"
 import { useFindHighlight } from "./find-view"
 
 export const INLINE_TOOL_ICON_WIDTH = 2
@@ -49,6 +50,7 @@ export function ReasoningPart(props: {
 }) {
   const theme = useTheme()
   const ctx = use()
+  const renderer = useRenderer()
   // Collapsed by default in hide mode: a single line throughout, so the
   // layout never shifts. Click to open the full markdown block, click to close.
   const [expanded, setExpanded] = createSignal(false)
@@ -71,14 +73,29 @@ export function ReasoningPart(props: {
 
   return (
     <Show when={content()}>
-      <box paddingLeft={3} flexDirection="column" flexShrink={0}>
+      <box
+        paddingLeft={3}
+        flexDirection="column"
+        flexShrink={0}
+        onMouseUp={(event) => {
+          if (event.button !== 2) return
+          if (renderer.getSelection()?.getSelectedText()) return
+          ctx.messageActions?.(props.message.id)
+        }}
+      >
         <box
           border={!inMinimal() || expanded() ? ["left"] : undefined}
           customBorderChars={SplitBorder.customBorderChars}
           borderColor={theme.decrease(theme.background.base)}
           paddingLeft={!inMinimal() || expanded() ? 1 : 0}
         >
-          <box onMouseUp={toggle}>
+          <box
+            onMouseUp={(event) => {
+              if (event.button !== 0) return
+              if (renderer.getSelection()?.getSelectedText()) return
+              toggle()
+            }}
+          >
             <ReasoningHeader
               toggleable={inMinimal()}
               open={!inMinimal() || expanded()}
@@ -206,6 +223,7 @@ export function TextPart(props: {
 }) {
   const ctx = use()
   const theme = useTheme()
+  const renderer = useRenderer()
   const { currentSyntax: syntax } = useThemes()
   const plugins = usePlugin()
   const links = useSessionLinks()
@@ -216,7 +234,16 @@ export function TextPart(props: {
   }))
   return (
     <Show when={props.part.text.trim()}>
-      <box paddingLeft={3} flexShrink={0}>
+      <box
+        paddingLeft={3}
+        flexShrink={0}
+        onMouseUp={(event) => {
+          if (event.button !== 0 && event.button !== 2) return
+          if (renderer.getSelection()?.getSelectedText()) return
+          if (event.button === 0 && clickedLink(renderer, event)) return
+          ctx.messageActions?.(props.message.id)
+        }}
+      >
         {/* Configure custom nodes before parsing; apply content before streaming so completion keeps the final tokens. */}
         <markdown
           ref={(renderable) => {

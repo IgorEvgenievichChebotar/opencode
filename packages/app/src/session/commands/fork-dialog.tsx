@@ -1,5 +1,7 @@
 import { Component, createMemo, For, Show } from "solid-js"
 import { useParams } from "@solidjs/router"
+import type { SessionMessageAssistant, SessionMessageInfo } from "@opencode/client/promise"
+import type { SessionQuestionChoice } from "@opencode/session-ui/actions"
 import { useData } from "@/runtime/server/current"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { Dialog, DialogBody, DialogTitle, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -10,14 +12,118 @@ import { MenuScroll } from "@opencode/ui/menu-scroll"
 import { TextInput } from "@opencode/ui/text-input"
 import { useLanguage } from "@/runtime/i18n/language"
 import { createSessionForkController } from "@/session/fork"
+import { DialogQuestionRevision } from "./question-revision-dialog"
 import "@/shell/commands/dialog.css"
 import "@/shell/palette-menu.css"
 import "@/shell/search-list.css"
 
 interface ForkableMessage {
   id: string
+  messageID?: string
+  mode?: "before" | "after"
   text: string
   time: string
+  question?: {
+    callID: string
+    questions: ReadonlyArray<SessionQuestionChoice>
+    answers: string[][]
+  }
+}
+
+function summarizeAssistant(message: SessionMessageAssistant) {
+  const texts = message.content
+    .filter((part) => part.type === "text")
+    .map((part) => part.text.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+  if (texts.length > 0) return texts[0]!.slice(0, 200)
+  const tools = message.content.filter((part) => part.type === "tool")
+  if (tools.length > 0) {
+    return tools.map((tool) => tool.name).join(", ").slice(0, 200)
+  }
+  return `${message.agent} step`
+}
+
+function answeredQuestions(message: SessionMessageAssistant) {
+  return message.content.flatMap((part) => {
+    if (part.type !== "tool" || part.name !== "question" || part.state.status !== "completed") return []
+    const input = typeof part.state.input === "object" && part.state.input ? (part.state.input as Record<string, unknown>) : undefined
+    const meta = typeof part.state.metadata === "object" && part.state.metadata ? (part.state.metadata as Record<string, unknown>) : undefined
+    const rawQuestions = Array.isArray(input?.questions) ? input.questions : []
+    const rawAnswers = Array.isArray(meta?.answers) ? meta.answers : []
+    if (rawQuestions.length === 0 || rawAnswers.length === 0) return []
+    const questions = rawQuestions.flatMap((item): SessionQuestionChoice[] => {
+      if (!item || typeof item !== "object") return []
+      const q = item as Record<string, unknown>
+      if (typeof q.question !== "string") return []
+      const options = Array.isArray(q.options)
+        ? q.options.flatMap((opt) =>
+            opt && typeof opt === "object" && typeof (opt as Record<string, unknown>).label === "string"
+              ? [
+                  {
+                    label: (opt as Record<string, unknown>).label as string,
+                    description:
+                      typeof (opt as Record<string, unknown>).description === "string"
+                        ? ((opt as Record<string, unknown>).description as string)
+                        : "",
+                  },
+                ]
+              : [],
+          )
+        : []
+      return [
+        {
+          header: typeof q.header === "string" ? q.header : "",
+          question: q.question,
+          options,
+          multiple: typeof q.multiple === "boolean" ? q.multiple : undefined,
+          custom: typeof q.custom === "boolean" ? q.custom : undefined,
+        },
+      ]
+    })
+    if (questions.length === 0) return []
+    const answers = rawAnswers.map((row) => (Array.isArray(row) ? row.filter((x): x is string => typeof x === "string") : []))
+    return [{ callID: part.id, questions, answers }]
+  })
+}
+
+function toForkableEntries(messages: ReadonlyArray<SessionMessageInfo>): ForkableMessage[] {
+  const result: ForkableMessage[] = []
+  for (const message of messages) {
+    if (message.type === "user" && message.text) {
+      result.push({
+        id: message.id,
+        messageID: message.id,
+        mode: "before",
+        text: message.text.replace(/\n/g, " ").slice(0, 200),
+        time: formatTime(new Date(message.time.created)),
+      })
+      continue
+    }
+    if (message.type === "assistant") {
+      const questions = answeredQuestions(message)
+      for (const q of questions) {
+        result.push({
+          id: `${message.id}:${q.callID}`,
+          messageID: message.id,
+          mode: "after",
+          text: `${q.questions.map((x) => x.question).join(" · ")} — ${q.answers.map((a) => a.join(", ")).join(" · ")}`.slice(0, 200),
+          time: `Question · ${formatTime(new Date(message.time.created))}`,
+          question: q,
+        })
+      }
+      const hasNonQuestion = message.content.some((part) => part.type !== "tool" || part.name !== "question")
+      if (hasNonQuestion || questions.length === 0) {
+        result.push({
+          id: message.id,
+          messageID: message.id,
+          mode: "after",
+          text: summarizeAssistant(message),
+          time: `${message.agent} · ${formatTime(new Date(message.time.created))}`,
+        })
+      }
+    }
+  }
+  return result.reverse()
 }
 
 function formatTime(date: Date): string {
@@ -41,26 +147,30 @@ export const DialogFork: Component = () => {
 
     if (!sessionID) return []
 
-    const msgs = data.session.message.list(sessionID)
-    const result: ForkableMessage[] = []
-
-    for (const message of msgs) {
-      if (message.type !== "user" || !message.text) continue
-
-      result.push({
-        id: message.id,
-        text: message.text.replace(/\n/g, " ").slice(0, 200),
-        time: formatTime(new Date(message.time.created)),
-      })
-    }
-
-    return result.reverse()
+    return toForkableEntries(data.session.message.list(sessionID))
   })
 
-  const handleSelect = (messageID: string) => {
+  const handleSelect = (id: string) => {
     const sessionID = params.id
-
-    if (sessionID) void fork.fork({ sessionID, messageID })
+    const item = messages().find((entry) => entry.id === id)
+    if (!sessionID || !item) return
+    if (item.question) {
+      const q = item.question
+      dialog.show(() => (
+        <DialogQuestionRevision
+          input={{
+            sessionID,
+            messageID: item.messageID ?? item.id,
+            callID: q.callID,
+            questions: q.questions,
+            answers: q.answers,
+            mode: "fork",
+          }}
+        />
+      ))
+      return
+    }
+    void fork.fork({ sessionID, messageID: item.messageID ?? item.id, mode: item.mode ?? "before" })
   }
 
   return (

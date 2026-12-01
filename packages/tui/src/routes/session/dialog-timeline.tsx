@@ -1,14 +1,13 @@
-import { Question } from "@opencode/schema/question"
 import { createMemo, onMount } from "solid-js"
 import { useData } from "../../context/data"
 import { DialogSelect, type DialogSelectOption } from "../../ui/dialog-select"
-import { Locale } from "../../util/locale"
 import { DialogMessage } from "./dialog-message"
 import { useDialog } from "../../ui/dialog"
+import { historyEntries } from "./history-entries"
 
 export function DialogTimeline(props: {
   sessionID: string
-  onQuestion: (messageID: string, callID: string) => void
+  onQuestion: (messageID: string, callID: string, mode?: "fork" | "revert") => void
   onMove: (messageID: string) => void
 }) {
   const data = useData()
@@ -19,34 +18,33 @@ export function DialogTimeline(props: {
   })
 
   const options = createMemo((): DialogSelectOption<string>[] => {
-    const messages = data.session.message.list(props.sessionID)
-    const result = [] as DialogSelectOption<string>[]
-    for (const message of messages) {
-      if (message.type === "assistant" && message.time.completed) {
-        for (const part of message.content) {
-          const prior = part.type === "tool" && Question.answered(part)
-          if (part.type !== "tool" || !prior) continue
-          result.push({
-            title: prior.questions.map((q) => q.question).join(" · "),
-            description: prior.answers.map((row) => row.join(", ")).join(" · "),
-            value: message.id + ":" + part.id,
-            footer: "Question",
-            onSelect: () => props.onQuestion(message.id, part.id),
-          })
+    return historyEntries(data.session.message.list(props.sessionID)).map((entry): DialogSelectOption<string> => {
+      if (entry.kind === "question") {
+        return {
+          title: entry.title,
+          description: entry.description,
+          value: entry.value,
+          footer: entry.footer,
+          onSelect: () => props.onQuestion(entry.messageID, entry.callID),
         }
       }
-      if (message.type !== "user") continue
-      result.push({
-        title: message.text.replace(/\n/g, " "),
-        value: message.id,
-        footer: Locale.time(message.time.created),
-        onSelect: (dialog) => {
-          dialog.replace(() => <DialogMessage messageID={message.id} sessionID={props.sessionID} />)
+      return {
+        title: entry.title,
+        description: entry.description,
+        value: entry.value,
+        footer: entry.footer,
+        onSelect: (d) => {
+          d.replace(() => (
+            <DialogMessage
+              messageID={entry.messageID}
+              sessionID={props.sessionID}
+              onQuestion={props.onQuestion}
+              onMove={props.onMove}
+            />
+          ))
         },
-      })
-    }
-    result.reverse()
-    return result
+      }
+    })
   })
 
   return (

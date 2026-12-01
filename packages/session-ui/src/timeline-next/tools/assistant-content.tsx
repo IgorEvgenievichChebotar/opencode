@@ -1,6 +1,8 @@
 import type { SessionMessageAssistant } from "@opencode/client/promise"
 import { Match, Switch } from "solid-js"
+import type { SessionUserActions } from "../../actions"
 import { AssistantTextContent } from "../../message/message-content"
+import { PartActionsProvider } from "../../message/part-actions-context"
 import {
   currentToolError,
   currentToolImages,
@@ -19,6 +21,9 @@ export function AssistantContent(props: {
   message: SessionMessageAssistant
   content: SessionMessageAssistant["content"][number]
   contentID: string
+  sessionID?: string
+  nextMessageID?: string
+  actions?: SessionUserActions
   showAssistantCopyPartID?: string | null
   keepCopyVisible?: boolean
   turnDurationMs?: number | null
@@ -32,55 +37,63 @@ export function AssistantContent(props: {
   onContentRendered?: () => void
 }) {
   return (
-    <Switch>
-      <Match when={props.content.type === "text" ? props.content : undefined}>
-        {(content) => (
-          <AssistantTextContent
-            id={props.contentID}
-            text={content().text}
-            message={props.message}
-            showCopy={props.showAssistantCopyPartID === props.contentID}
-            keepCopyVisible={props.keepCopyVisible}
-            turnDurationMs={props.turnDurationMs}
-            turnTokensPerSecond={props.turnTokensPerSecond}
-            sources={props.sources}
-            onOpenSources={props.onOpenSources}
-          />
-        )}
-      </Match>
-      <Match when={props.content.type === "reasoning" ? props.content : undefined}>
-        {(content) => (
-          <ThoughtRow
-            parts={[{ ...content(), id: props.contentID }]}
-            streaming={false}
-            defaultOpen={props.reasoningDefaultOpen}
-            open={props.toolOpen}
-            onOpenChange={props.onToolOpenChange}
-            onContentRendered={props.onContentRendered}
-          />
-        )}
-      </Match>
-      <Match when={props.content.type === "tool" ? props.content : undefined}>
-        {(tool) => (
-          <ToolDisplay
-            id={props.contentID}
-            tool={toolRule(tool()).name}
-            input={currentToolInput(tool())}
-            metadata={currentToolMetadata(tool())}
-            output={currentToolOutput(tool())}
-            images={currentToolImages(tool())}
-            status={tool().state.status}
-            error={currentToolError(tool())}
-            stopped={toolStopped(tool())}
-            defaultOpen={props.defaultOpen}
-            open={props.toolOpen}
-            onOpenChange={props.onToolOpenChange}
-            deferContent
-            virtualizeDiff={false}
-            onContentRendered={props.onContentRendered}
-          />
-        )}
-      </Match>
-    </Switch>
+    <PartActionsProvider
+      sessionID={props.sessionID}
+      messageID={props.message.id}
+      partID={props.contentID}
+      nextMessageID={props.nextMessageID}
+      actions={props.actions}
+    >
+      <Switch>
+        <Match when={props.content.type === "text" ? props.content : undefined}>
+          {(content) => (
+            <AssistantTextContent
+              id={props.contentID}
+              text={content().text}
+              message={props.message}
+              showCopy={props.showAssistantCopyPartID === props.contentID}
+              keepCopyVisible={props.keepCopyVisible}
+              turnDurationMs={props.turnDurationMs}
+              turnTokensPerSecond={props.turnTokensPerSecond}
+              sources={props.sources}
+              onOpenSources={props.onOpenSources}
+            />
+          )}
+        </Match>
+        <Match when={props.content.type === "reasoning" ? props.content : undefined}>
+          {(content) => (
+            <ThoughtRow
+              parts={[{ ...content(), id: props.contentID }]}
+              streaming={false}
+              defaultOpen={props.reasoningDefaultOpen}
+              open={props.toolOpen}
+              onOpenChange={props.onToolOpenChange}
+              onContentRendered={props.onContentRendered}
+            />
+          )}
+        </Match>
+        <Match when={props.content.type === "tool" ? props.content : undefined}>
+          {(tool) => (
+            <ToolDisplay
+              id={props.contentID}
+              tool={toolRule(tool()).name}
+              input={currentToolInput(tool())}
+              metadata={currentToolMetadata(tool())}
+              output={currentToolOutput(tool())}
+              images={currentToolImages(tool())}
+              status={tool().state.status}
+              error={currentToolError(tool())}
+              stopped={toolStopped(tool())}
+              defaultOpen={props.defaultOpen}
+              open={props.toolOpen}
+              onOpenChange={props.onToolOpenChange}
+              deferContent
+              virtualizeDiff={false}
+              onContentRendered={props.onContentRendered}
+            />
+          )}
+        </Match>
+      </Switch>
+    </PartActionsProvider>
   )
 }

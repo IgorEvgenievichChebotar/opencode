@@ -303,7 +303,10 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
     .add(
       HttpApiEndpoint.post("session.fork", "/api/session/:sessionID/fork", {
         params: { sessionID: Session.ID },
-        payload: Schema.Struct({ before: SessionMessage.ID.pipe(Schema.optional) }),
+        payload: Schema.Struct({
+          before: SessionMessage.ID.pipe(Schema.optional),
+          after: SessionMessage.ID.pipe(Schema.optional),
+        }),
         success: Schema.Struct({ data: PublicSessionInfo }),
         error: [SessionNotFoundError, MessageNotFoundError, InvalidRequestError],
       }).annotateMerge(
@@ -311,7 +314,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           identifier: "session.fork",
           summary: "Fork session",
           description:
-            "Create a child session with this session's history before a message. Omit before to copy the full history.",
+            "Create a child session with this session's history before or through a message. Omit both to copy the full history.",
         }),
       ),
     )
@@ -769,6 +772,18 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           summary: "Read the session log",
           description:
             "Experimental durable session event log. Reads events after an exclusive aggregate sequence and continues with live events when follow=true.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.resume", "/api/session/:sessionID/resume", {
+        params: { sessionID: Session.ID },
+        success: HttpApiSchema.NoContent,
+        error: [SessionNotFoundError, SessionBusyError],
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "session.resume",
+          summary: "Continue from the current history without a new prompt",
         }),
       ),
     )

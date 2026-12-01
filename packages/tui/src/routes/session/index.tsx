@@ -219,6 +219,31 @@ export function Session(props: {
   }>()
   const [savingAnswer, setSavingAnswer] = createSignal(false)
 
+  const stageStepRevert = (targetMessageID: string) => {
+    void (async () => {
+      if (data.session.status(sessionID) === "running") {
+        await client.api.session.interrupt({ sessionID })
+        await client.api.experimental.session.wait({ sessionID })
+      }
+      await client.api.session.revert.stage({ sessionID, messageID: targetMessageID })
+    })().catch((error) => toast.show({ message: errorMessage(error), variant: "error", duration: 5000 }))
+  }
+
+  const canResume = createMemo(() => data.session.status(route.sessionID) !== "running" && !!session()?.revert?.messageID)
+
+  const resumeSession = async () => {
+    if (data.session.status(route.sessionID) === "running") return false
+    const error = await client.api.session.resume({ sessionID: route.sessionID }).then(
+      () => undefined,
+      (error) => error,
+    )
+    if (error) {
+      toast.show({ message: errorMessage(error), variant: "error", duration: 5000 })
+      return false
+    }
+    return true
+  }
+
   function questionActions(messageID: string, callID: string, mode?: "fork" | "revert") {
     const message = data.session.message.get(sessionID, messageID)
     if (message?.type !== "assistant" || !message.time.completed) return
@@ -241,6 +266,45 @@ export function Session(props: {
               value: "fork",
               description: "edit answers in a new session",
               onSelect: () => questionActions(messageID, callID, "fork"),
+            },
+            {
+              title: "Fork from here",
+              value: "fork.after",
+              description: "new session keeping this answer",
+              onSelect: () => {
+                dialog.replace(() => (
+                  <DialogFork
+                    sessionID={sessionID}
+                    messageID={messageID}
+                    mode="after"
+                    onQuestion={(id, call) => questionActions(id, call, "fork")}
+                  />
+                ))
+              },
+            },
+            {
+              title: "Fork before",
+              value: "fork.before",
+              description: "new session before this question",
+              onSelect: () => {
+                dialog.replace(() => (
+                  <DialogFork
+                    sessionID={sessionID}
+                    messageID={messageID}
+                    mode="before"
+                    onQuestion={(id, call) => questionActions(id, call, "fork")}
+                  />
+                ))
+              },
+            },
+            {
+              title: "Revert this step",
+              value: "revert.step",
+              description: "undo this step and later file changes",
+              onSelect: (d) => {
+                stageStepRevert(messageID)
+                d.clear()
+              },
             },
           ]}
         />
@@ -283,6 +347,17 @@ export function Session(props: {
     })
     setComposer("open", false)
     dialog.clear()
+  }
+
+  function messageActions(targetMessageID: string) {
+    dialog.replace(() => (
+      <DialogMessage
+        messageID={targetMessageID}
+        sessionID={route.sessionID}
+        onQuestion={questionActions}
+        onMove={jumpToMessage}
+      />
+    ))
   }
 
   // The shown request stays until it is answered, so a newer one can't take its place under the cursor.
@@ -1088,6 +1163,15 @@ export function Session(props: {
       if (!ref && findOpen()) closeFind()
     }),
   )
+  createEffect(
+    on(
+      () => session()?.revert?.messageID,
+      (current, previous) => {
+        if (current && !previous && dialog.stack.length === 0) afterLayout(() => prompt()?.focus())
+      },
+      { defer: true },
+    ),
+  )
 
   function toBottom() {
     clearMessageNavigation()
@@ -1371,6 +1455,17 @@ export function Session(props: {
           if (error) toast.show({ message: errorMessage(error), variant: "error", duration: 5000 })
           dialog.clear()
         })()
+      },
+    },
+    {
+      title: "Resume from here",
+      id: "session.resume",
+      group: "Session",
+      enabled: canResume(),
+      slash: { name: "resume-here" },
+      run: () => {
+        void resumeSession()
+        dialog.clear()
       },
     },
     {
@@ -1695,6 +1790,7 @@ export function Session(props: {
       value={{
         anchors,
         questionActions,
+        messageActions,
         groupExpanded,
         setGroupExpanded: (id, expanded, anchor) => {
           // A group that ends the transcript would open off screen while the reader follows the bottom.
@@ -1799,7 +1895,8 @@ export function Session(props: {
                 <BackgroundToolHint messages={messages()} />
                 <Show when={session()?.revert?.messageID}>
                   <RevertMessage
-                    count={messagesFromRevert().filter((message) => message.type === "user").length}
+                    userCount={messagesFromRevert().filter((message) => message.type === "user").length}
+                    stepCount={messagesFromRevert().length}
                     files={session()!.revert!.files ?? []}
                   />
                 </Show>
@@ -1901,10 +1998,12 @@ export function Session(props: {
                     visible={!findOpen()}
                     ref={bind}
                     muted={props.promptMuted}
+                    resumeHint={canResume()}
                     onSubmit={() => {
                       if (config.session?.submit_scroll !== "keep") toBottom()
                     }}
-                    onEmptySubmit={async () => {
+                    onEmptySubmit={async (mode) => {
+                      if (mode === "normal" && canResume() && (await resumeSession())) return true
                       const next = queuedPrompts()[0]
                       if (!next) return false
                       return mutatePending("steer", next.id)
@@ -2274,6 +2373,8 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
   const data = useData()
   const local = useLocal()
   const theme = useTheme()
+  const renderer = useRenderer()
+  const [hover, setHover] = createSignal(false)
   const model = createMemo(
     () =>
       ctx
@@ -2305,7 +2406,17 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
         </Switch>
       </Show>
       <AssistantRetry retry={props.message.retry} />
-      <box paddingLeft={3} marginTop={props.message.retry || (props.message.error && !interrupted()) ? 1 : 0}>
+      <box
+        paddingLeft={3}
+        marginTop={props.message.retry || (props.message.error && !interrupted()) ? 1 : 0}
+        onMouseOver={() => setHover(true)}
+        onMouseOut={() => setHover(false)}
+        onMouseUp={(event) => {
+          if (event.button !== 0 && event.button !== 2) return
+          if (renderer.getSelection()?.getSelectedText()) return
+          ctx.messageActions?.(props.message.id)
+        }}
+      >
         <text>
           <span style={{ fg: props.message.error ? theme.text.muted : local.agent.color(props.message.agent) }}>
             {Locale.titlecase(props.message.agent)}
@@ -2321,6 +2432,9 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
           </Show>
           <Show when={interrupted()}>
             <span style={{ fg: theme.text.muted }}> · interrupted</span>
+          </Show>
+          <Show when={hover() && ctx.terminal.width >= 36}>
+            <span style={{ fg: theme.text.base }}> · Actions</span>
           </Show>
         </text>
       </box>
@@ -2521,7 +2635,8 @@ function CompactionQueued() {
 }
 
 function RevertMessage(props: {
-  count: number
+  userCount: number
+  stepCount: number
   files: ReadonlyArray<{
     readonly file: string
     readonly status: "added" | "modified" | "deleted"
@@ -2565,7 +2680,9 @@ function RevertMessage(props: {
         backgroundColor={hover() ? theme.decrease(theme.background.raised.base) : theme.background.raised.base}
       >
         <text fg={theme.text.muted}>
-          {props.count} message{props.count === 1 ? "" : "s"} reverted
+          {props.userCount > 0
+            ? `${props.userCount} message${props.userCount === 1 ? "" : "s"} reverted`
+            : `${props.stepCount} step${props.stepCount === 1 ? "" : "s"} reverted`}
         </text>
         <Show when={props.files.length > 0}>
           <box paddingTop={1} paddingBottom={1} flexDirection="column">
@@ -2596,6 +2713,7 @@ function RevertMessage(props: {
           </box>
         </Show>
         <text fg={theme.text.muted}>
+          <span style={{ fg: theme.text.base }}>Enter</span> or /resume-here to continue ·{" "}
           <span style={{ fg: theme.text.base }}>{redoKey()}</span> or /redo to restore
         </text>
       </box>
@@ -2845,6 +2963,8 @@ function AssistantRetry(props: { retry: SessionMessageAssistant["retry"] }) {
 // Pending messages moved to individual tool pending functions
 
 function ToolPart(props: { messageID: string; part: SessionMessageAssistantTool; images?: boolean }) {
+  const ctx = use()
+  const renderer = useRenderer()
   const display = createMemo(() => toolDisplay(props.part.name))
 
   const toolprops = {
@@ -2918,7 +3038,16 @@ function ToolPart(props: { messageID: string; part: SessionMessageAssistantTool;
     </Switch>
   )
   return [
-    content,
+    <box
+      flexShrink={0}
+      onMouseUp={(event) => {
+        if (event.button !== 2) return
+        if (renderer.getSelection()?.getSelectedText()) return
+        ctx.messageActions?.(props.messageID)
+      }}
+    >
+      {content}
+    </box>,
     <Show when={props.images !== false}>
       <ToolImages parts={[props.part]} />
     </Show>,
@@ -3133,7 +3262,8 @@ function InlineTool(props: {
       status={props.status}
       onMouseOver={() => clickable() && setHover(true)}
       onMouseOut={() => setHover(false)}
-      onMouseUp={() => {
+      onMouseUp={(event) => {
+        if (event.button === 2) return
         if (renderer.getSelection()?.getSelectedText()) return
         if (failed()) {
           if (props.onErrorClick) return props.onErrorClick()
@@ -3195,7 +3325,8 @@ function BlockTool(props: BlockToolProps) {
       borderColor={theme.background.base}
       onMouseOver={() => props.onClick && setHover(true)}
       onMouseOut={() => setHover(false)}
-      onMouseUp={() => {
+      onMouseUp={(event) => {
+        if (event.button === 2) return
         if (renderer.getSelection()?.getSelectedText()) return
         props.onClick?.()
       }}

@@ -120,9 +120,111 @@ describe("Session.revert files", () => {
             "Keep this later edit.\n",
           )
           expect((yield* session.get(created.id)).revert).toBeUndefined()
+
+          yield* session.revert.stage({ sessionID: created.id, messageID: assistantMessageID })
+          yield* session.requestResume(created.id)
+          const remaining = yield* session.messages({ sessionID: created.id })
+          expect(remaining.filter((message) => message.type === "user").map((message) => message.id)).toEqual([
+            prompt.id,
+          ])
+          expect(remaining.some((message) => message.id === assistantMessageID)).toBe(false)
+          expect((yield* session.get(created.id)).revert).toBeUndefined()
+          expect(yield* Effect.promise(() => Bun.file(original).text())).toBe("Preserve this content.\n")
         }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
       }),
     // Real Location/plugin startup and Git snapshots can exceed five seconds under CI load.
+    { timeout: 15_000 },
+  )
+
+  it.live(
+    "forks before or through an assistant message and reverts an assistant message's own edits",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        const directory = path.join(tmp.path, "project")
+        const file = path.join(directory, "note.txt")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(directory)
+          await Bun.write(file, "v0\n")
+          await $`git init -q`.cwd(directory).quiet()
+          await $`git -c core.fsmonitor=false add .`.cwd(directory).quiet()
+        })
+
+        const sessions = yield* Session.Service
+        const database = yield* Database.Service
+        const bus = yield* Bus.Service
+        const created = yield* sessions.create({ location: { directory: AbsolutePath.make(directory) } })
+        const prompt = yield* sessions.prompt({ sessionID: created.id, text: "Edit note", resume: false })
+        yield* SessionInbox.promote(database.db, bus, created.id, "steer")
+
+        yield* Effect.gen(function* () {
+          const plugins = yield* Plugin.Service
+          yield* plugins.awaitActivation
+          const snapshot = yield* Snapshot.Service
+          const s0 = yield* snapshot.capture()
+          if (!s0) throw new Error("Initial snapshot missing")
+
+          const firstAssistant = SessionMessage.ID.create()
+          yield* bus.publish(SessionEvent.Step.Started, {
+            sessionID: created.id,
+            assistantMessageID: firstAssistant,
+            agent: Agent.defaultID,
+            model: { id: Model.ID.make("test-model"), providerID: Provider.ID.make("test-provider") },
+            snapshot: s0,
+            started: 0,
+          })
+          yield* Effect.promise(() => Bun.write(file, "v1\n"))
+          const s1 = yield* snapshot.capture()
+          if (!s1) throw new Error("Second snapshot missing")
+          yield* bus.publish(SessionEvent.Step.Ended, {
+            sessionID: created.id,
+            assistantMessageID: firstAssistant,
+            finish: "tool-calls",
+            cost: Money.USD.zero,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            snapshot: s1,
+            files: yield* snapshot.files({ from: s0, to: s1 }),
+          })
+
+          const secondAssistant = SessionMessage.ID.create()
+          yield* bus.publish(SessionEvent.Step.Started, {
+            sessionID: created.id,
+            assistantMessageID: secondAssistant,
+            agent: Agent.defaultID,
+            model: { id: Model.ID.make("test-model"), providerID: Provider.ID.make("test-provider") },
+            snapshot: s1,
+            started: 1,
+          })
+          yield* Effect.promise(() => Bun.write(file, "v2\n"))
+          const s2 = yield* snapshot.capture()
+          if (!s2) throw new Error("Third snapshot missing")
+          yield* bus.publish(SessionEvent.Step.Ended, {
+            sessionID: created.id,
+            assistantMessageID: secondAssistant,
+            finish: "stop",
+            cost: Money.USD.zero,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            snapshot: s2,
+            files: yield* snapshot.files({ from: s1, to: s2 }),
+          })
+
+          const forkThrough = yield* sessions.fork({ sessionID: created.id, after: firstAssistant })
+          const throughMessages = yield* sessions.messages({ sessionID: forkThrough.id })
+          expect(throughMessages.map((m) => m.type)).toEqual(["assistant", "user"])
+
+          const forkBefore = yield* sessions.fork({ sessionID: created.id, before: firstAssistant })
+          const beforeMessages = yield* sessions.messages({ sessionID: forkBefore.id })
+          expect(beforeMessages.map((m) => m.type)).toEqual(["user"])
+
+          yield* sessions.revert.stage({ sessionID: created.id, messageID: secondAssistant })
+          expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("v1\n")
+
+          yield* sessions.revert.stage({ sessionID: created.id, messageID: firstAssistant })
+          expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("v0\n")
+          expect((yield* sessions.get(created.id)).revert?.messageID).toBe(firstAssistant)
+          expect((yield* sessions.messages({ sessionID: created.id })).some((m) => m.id === prompt.id)).toBe(true)
+        }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
+      }),
     { timeout: 15_000 },
   )
 })

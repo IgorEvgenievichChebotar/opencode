@@ -31,6 +31,8 @@ import { useFileComponent } from "@opencode/ui/context/file"
 import { type UiI18n, useI18n } from "@opencode/ui/context/i18n"
 import { BasicTool, GenericTool } from "../components/basic-tool"
 import { createDisclosure } from "../components/disclosure"
+import { AssistantStepMenu } from "../message/assistant-step-actions"
+import { usePartActions } from "../message/part-actions-context"
 import { FileIcon } from "@opencode/ui/file-icon"
 import { Icon } from "@opencode/ui/icon"
 import { ToolErrorCard } from "../components/tool-error-card"
@@ -190,6 +192,23 @@ type ToolMetadata = ReturnType<typeof toolMetadata>
 const decodeString = Schema.decodeUnknownOption(Schema.String)
 
 const decodeQuestion = Schema.decodeUnknownOption(Schema.Struct({ question: Schema.String }))
+
+const decodeQuestionDetail = Schema.decodeUnknownOption(
+  Schema.Struct({
+    header: Schema.optional(Schema.String),
+    question: Schema.String,
+    options: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          label: Schema.String,
+          description: Schema.optional(Schema.String),
+        }),
+      ),
+    ),
+    multiple: Schema.optional(Schema.Boolean),
+    custom: Schema.optional(Schema.Boolean),
+  }),
+)
 
 const decodeAnswer = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
@@ -2934,6 +2953,7 @@ ToolRegistry.register({
   name: "question",
   render(props) {
     const i18n = useI18n()
+    const partActions = usePartActions()
 
     const items = createMemo(() => questions(toolInput(props.input)))
 
@@ -2942,6 +2962,32 @@ ToolRegistry.register({
     )
 
     const completed = createMemo(() => answers().length > 0)
+
+    const callID = () => partActions?.partID()
+
+    const editQuestion = (mode: "fork" | "revert") => {
+      const sessionID = partActions?.sessionID()
+      const messageID = partActions?.messageID()
+      const id = callID()
+      const handler = partActions?.actions()?.reviseQuestion
+      if (!sessionID || !messageID || !id || !handler) return
+      const details = (toolInput(props.input).questions ?? []).flatMap((q) => Option.toArray(decodeQuestionDetail(q)))
+      if (details.length === 0) return
+      void handler({
+        sessionID,
+        messageID,
+        callID: id,
+        mode,
+        questions: details.map((q) => ({
+          header: q.header ?? "",
+          question: q.question,
+          options: (q.options ?? []).map((o) => ({ label: o.label, description: o.description ?? "" })),
+          multiple: q.multiple,
+          custom: q.custom,
+        })),
+        answers: answers().map((row) => [...row]),
+      })
+    }
 
     const subtitle = createMemo(() => {
       const count = items().length
@@ -2962,6 +3008,15 @@ ToolRegistry.register({
           title: i18n.t("ui.tool.questions"),
           subtitle: subtitle(),
         }}
+        action={
+          completed() ? (
+            <AssistantStepMenu
+              icon="edit"
+              label={i18n.t("ui.message.editAnswers")}
+              onEditQuestion={partActions?.actions()?.reviseQuestion ? editQuestion : undefined}
+            />
+          ) : undefined
+        }
       >
         <Show when={completed()}>
           <div data-component="question-answers">

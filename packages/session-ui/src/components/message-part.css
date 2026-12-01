@@ -1617,9 +1617,35 @@
 }
 
 [data-component="tool-part-wrapper"] {
+  position: relative;
   width: 100%;
   /* Revealing a tool lands its title just below the headers that stick above it. */
   scroll-margin-top: var(--sticky-accordion-top, 0px);
+
+  [data-slot="tool-part-actions"] {
+    position: absolute;
+    top: 2px;
+    inset-inline-end: 0;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  &:hover > [data-slot="tool-part-actions"],
+  &:focus-within > [data-slot="tool-part-actions"],
+  &[data-menu-open] > [data-slot="tool-part-actions"] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  @media (hover: none) {
+    [data-slot="tool-part-actions"] {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
 }
 
 [data-component="dock-prompt"][data-kind="permission"] {

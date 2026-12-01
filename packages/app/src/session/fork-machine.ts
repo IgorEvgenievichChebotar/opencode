@@ -15,6 +15,8 @@ export type SessionForkDraft = {
   readonly context: readonly ContextItem[]
 }
 
+export type SessionForkMode = "before" | "after"
+
 export type SessionForkState =
   | { readonly status: "idle"; readonly surface: SessionForkSurface; readonly attempt: number }
   | {
@@ -23,7 +25,8 @@ export type SessionForkState =
       readonly attempt: number
       readonly sessionID: string
       readonly messageID: string
-      readonly draft: SessionForkDraft
+      readonly mode: SessionForkMode
+      readonly draft?: SessionForkDraft
     }
   | { readonly status: "closed"; readonly surface: SessionForkSurface; readonly attempt: number }
 
@@ -32,7 +35,8 @@ export type SessionForkEvent =
       readonly type: "fork.requested"
       readonly sessionID: string
       readonly messageID: string
-      readonly draft: SessionForkDraft
+      readonly mode?: SessionForkMode
+      readonly draft?: SessionForkDraft
     }
   | { readonly type: "fork.succeeded"; readonly attempt: number; readonly session: SessionInfo }
   | { readonly type: "fork.failed"; readonly attempt: number; readonly message: string }
@@ -48,6 +52,7 @@ export type SessionForkEffect =
       readonly attempt: number
       readonly sessionID: string
       readonly messageID: string
+      readonly mode: SessionForkMode
       readonly timeoutMs: number
     }
   /** Ends a run nobody waits for any more: aborts its request and resolves its caller with false. */
@@ -56,7 +61,7 @@ export type SessionForkEffect =
       readonly type: "fork.open"
       readonly attempt: number
       readonly session: SessionInfo
-      readonly draft: SessionForkDraft
+      readonly draft?: SessionForkDraft
     }
   | { readonly type: "fork.fail"; readonly attempt: number; readonly message?: string }
   | { readonly type: "dialog.close" }
@@ -98,6 +103,7 @@ export function transitionSessionFork(state: SessionForkState, event: SessionFor
     // One fork at a time: a second Enter, click or row waits for the first to settle.
     if (state.status !== "idle") return unchanged(state)
     const attempt = state.attempt + 1
+    const mode = event.mode ?? "before"
 
     return {
       state: {
@@ -106,6 +112,7 @@ export function transitionSessionFork(state: SessionForkState, event: SessionFor
         attempt,
         sessionID: event.sessionID,
         messageID: event.messageID,
+        mode,
         draft: event.draft,
       },
       effects: [
@@ -114,6 +121,7 @@ export function transitionSessionFork(state: SessionForkState, event: SessionFor
           attempt,
           sessionID: event.sessionID,
           messageID: event.messageID,
+          mode,
           timeoutMs: FORK_TIMEOUT_MS,
         },
       ],

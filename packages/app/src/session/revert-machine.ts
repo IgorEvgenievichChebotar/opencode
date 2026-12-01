@@ -1,4 +1,4 @@
-import type { SessionMessageUser } from "@opencode/client/promise"
+import type { SessionMessageInfo, SessionMessageUser } from "@opencode/client/promise"
 import type { ContextItem, Prompt } from "@/composer/state"
 
 // A hung wait, media pin or revert request fails, so undo and redo cannot stay disabled forever.
@@ -22,8 +22,8 @@ export type RevertEcho = string | undefined
 
 export type SessionRevertOperation =
   /** An undelivered prompt has no history to rewind, so it is withdrawn from the inbox instead. */
-  | { readonly type: "withdraw"; readonly message: SessionMessageUser }
-  | { readonly type: "rewind"; readonly message: SessionMessageUser; readonly prior: string | undefined }
+  | { readonly type: "withdraw"; readonly message: SessionMessageInfo }
+  | { readonly type: "rewind"; readonly message: SessionMessageInfo; readonly prior: string | undefined }
   | { readonly type: "redo" }
   /** The Rewound toast's Undo: restage the earlier boundary and put the draft from before the rewind back. */
   | { readonly type: "undo-rewind"; readonly prior: string | undefined; readonly draft: RevertDraftSnapshot }
@@ -54,9 +54,9 @@ export type SessionRevertState =
       readonly draft: RevertDraftSnapshot
     }
 
-/** The Session's user messages when a request or result is dispatched. */
+/** The Session's messages when a request or result is dispatched. */
 type RevertMessages = {
-  readonly messages: readonly SessionMessageUser[]
+  readonly messages: readonly SessionMessageInfo[]
   /** Messages still waiting in the inbox. */
   readonly inboxIDs: ReadonlySet<string>
 }
@@ -121,7 +121,7 @@ export function transitionSessionRevert(state: SessionRevertState, event: Sessio
   if (event.type === "undo.requested") {
     if (state.status === "running") return unchanged(state)
     const boundary = effectiveRevertMessageID(state, event.revertMessageID)
-    const message = event.messages.filter((item) => !boundary || item.id < boundary).at(-1)
+    const message = event.messages.filter((item) => item.type === "user" && (!boundary || item.id < boundary)).at(-1)
 
     if (!message) return unchanged(state)
 
@@ -146,7 +146,7 @@ export function transitionSessionRevert(state: SessionRevertState, event: Sessio
     const message = state.operation.message
 
     return changed(idle(state.attempt, state.echoes, state.known), [
-      { type: "draft.restoreMessage", message, prompt: event.prompt },
+      ...(message.type === "user" ? [{ type: "draft.restoreMessage" as const, message, prompt: event.prompt }] : []),
       { type: "cursor.select", messageID: selectCursorAfterRevert(event, message.id) },
     ])
   }
@@ -166,7 +166,7 @@ export function transitionSessionRevert(state: SessionRevertState, event: Sessio
         draft: event.draft,
       },
       [
-        { type: "draft.restoreMessage", message },
+        ...(message.type === "user" ? [{ type: "draft.restoreMessage" as const, message }] : []),
         { type: "cursor.select", messageID: selectCursorAfterRevert(event, message.id) },
         { type: "toast.showRewound", attempt: state.attempt },
       ],
@@ -261,14 +261,15 @@ export function effectiveRevertMessageID(state: SessionRevertState, serverRevert
 
 /** The prompt before the boundary, or the latest delivered prompt when nothing is reverted. */
 export function selectCursorAfterRevert(input: RevertMessages, boundary: string | undefined) {
-  if (boundary) return input.messages.filter((item) => item.id < boundary).at(-1)?.id
+  const userMessages = input.messages.filter((item) => item.type === "user")
+  if (boundary) return userMessages.filter((item) => item.id < boundary).at(-1)?.id
 
-  return input.messages.filter((item) => !input.inboxIDs.has(item.id)).at(-1)?.id
+  return userMessages.filter((item) => !input.inboxIDs.has(item.id)).at(-1)?.id
 }
 
 export function viewSessionRevert(
   state: SessionRevertState,
-  context: { readonly messages: readonly SessionMessageUser[]; readonly revertMessageID: string | undefined },
+  context: { readonly messages: readonly SessionMessageInfo[]; readonly revertMessageID: string | undefined },
 ) {
   const busy = state.status === "running"
   const revertMessageID = effectiveRevertMessageID(state, context.revertMessageID)
@@ -276,13 +277,14 @@ export function viewSessionRevert(
   return {
     busy,
     revertMessageID,
-    canUndo: !busy && context.messages.some((item) => !revertMessageID || item.id < revertMessageID),
+    canUndo:
+      !busy && context.messages.some((item) => item.type === "user" && (!revertMessageID || item.id < revertMessageID)),
     canRedo: !busy && !!revertMessageID,
   }
 }
 
 function rewindOrWithdraw(
-  message: SessionMessageUser,
+  message: SessionMessageInfo,
   inboxIDs: ReadonlySet<string>,
   prior: string | undefined,
 ): SessionRevertOperation {

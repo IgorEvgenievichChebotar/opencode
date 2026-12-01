@@ -79,7 +79,8 @@ export type PromptProps = {
   disabled?: boolean
   muted?: boolean
   onSubmit?: () => void
-  onEmptySubmit?: () => boolean | Promise<boolean>
+  onEmptySubmit?: (mode: "normal" | "shell") => boolean | Promise<boolean>
+  resumeHint?: boolean
   ref?: (ref: PromptRef | undefined) => void
   placeholders?: {
     normal?: string[]
@@ -1181,7 +1182,7 @@ export function Prompt(props: PromptProps) {
     if (auto()?.visible) return false
     const trimmed = store.prompt.text.trim()
     if (!trimmed && (!props.sessionID || store.mode === "shell" || delivery === "queue"))
-      return delivery === "steer" ? (await props.onEmptySubmit?.()) === true : false
+      return delivery === "steer" ? (await props.onEmptySubmit?.(store.mode)) === true : false
     const exitWord = trimmed === "exit" || trimmed === "quit" || trimmed === ":q"
     const inputText = expandTrackedPastedText(
       store.prompt.text,
@@ -1361,7 +1362,7 @@ export function Prompt(props: PromptProps) {
       // model selection, then hands off to the route (queued prompt promotion).
       await attempt("Failed to prepare session", async () => {
         await commitSelection()
-        await props.onEmptySubmit?.()
+        await props.onEmptySubmit?.(currentMode)
       })
       return true
     }
@@ -1676,6 +1677,7 @@ export function Prompt(props: PromptProps) {
         if (!shell().length) return undefined
         return `Run a command… "${shell()[store.placeholder % shell().length]}"`
       }
+      if (props.resumeHint) return "Press Enter to resume from here, or type a new message…"
       if (!list().length) return undefined
       return `Ask anything… "${list()[store.placeholder % list().length]}"`
     })()

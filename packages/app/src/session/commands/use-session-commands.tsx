@@ -44,7 +44,7 @@ const WINDOW_BLUR: CloseTabGuardEvent = { type: "window.blur" }
 type SessionCommandSource = {
   identity: SessionModel["identity"]
   data: Pick<SessionModel["data"], "info">
-  history: Pick<SessionModel["history"], "visibleUserMessages">
+  history: Pick<SessionModel["history"], "messages" | "visibleUserMessages">
   layout: SessionModel["layout"]
 }
 
@@ -57,7 +57,7 @@ export type SessionCommandContext = {
   }
   navigateMessageByOffset: (offset: number) => void
   jumpToMessage: (id: string) => void
-  revert: Pick<SessionRevert, "undo" | "redo" | "canUndo" | "canRedo">
+  revert: Pick<SessionRevert, "undo" | "redo" | "resume" | "canUndo" | "canRedo">
   focusInput: () => void
   // The composer's model, which a compaction runs with.
   model: () => { id: string; providerID: string; variant?: string } | undefined
@@ -538,10 +538,14 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   // Every change to what the list below reads rebuilds all commands, registers every keybind again and re-renders the
   // controls that show one. The transcript changes with each message, tool update and history page, so the list reads
   // it only through values that change when a command does.
-  const hasMessages = createMemo(() => actions.session.history.visibleUserMessages().length > 0)
+  const hasMessages = createMemo(() => actions.session.history.messages().length > 0)
   const canUndo = createMemo(actions.revert.canUndo)
   const canRedo = createMemo(actions.revert.canRedo)
   const blocking = createMemo(actions.background.blocking)
+
+  const resume = () => {
+    void actions.revert.resume()
+  }
 
   const sessionCmds = () => [
     sessionCommand({
@@ -565,6 +569,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       slash: "redo",
       disabled: !canRedo(),
       onSelect: redo,
+    }),
+    sessionCommand({
+      id: "session.resume",
+      title: "Resume from here",
+      slash: "resume-here",
+      disabled: !canRedo(),
+      onSelect: resume,
     }),
     sessionCommand({
       id: "session.compact",

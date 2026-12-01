@@ -354,6 +354,42 @@ describe("transitionSessionRevert", () => {
     expect(transitionSessionRevert(idle, { type: "redo.requested", revertMessageID: undefined }).state).toBe(idle)
     expect(transitionSessionRevert(idle, { type: "toast.undo", attempt: 0 }).state).toBe(idle)
   })
+
+  test("rewinds an assistant message without overwriting composer draft", () => {
+    const assistant = {
+      id: "msg_2a",
+      type: "assistant" as const,
+      agent: "build",
+      model: { providerID: "p", id: "m" },
+      finish: "stop" as const,
+      time: { created: 1, completed: 2 },
+      content: [{ type: "text" as const, text: "done" }],
+    }
+    const all = [messages[0]!, assistant, messages[1]!]
+    const started = transitionSessionRevert(createSessionRevertState(), {
+      type: "rewind.to",
+      messageID: "msg_2a",
+      revertMessageID: undefined,
+      messages: all,
+      inboxIDs: new Set(),
+    })
+    expect(started.effects).toEqual([
+      { type: "operation.run", attempt: 1, operation: { type: "rewind", message: assistant, prior: undefined } },
+    ])
+    const done = transitionSessionRevert(started.state, {
+      type: "rewind.succeeded",
+      attempt: 1,
+      draft: { prompt: [], cursor: undefined, context: [] },
+      messages: all,
+      inboxIDs: new Set(),
+    })
+    expect(done.effects.some((e) => e.type === "draft.restoreMessage")).toBe(false)
+    expect(done.effects.some((e) => e.type === "toast.showRewound")).toBe(true)
+    expect(viewSessionRevert(done.state, { messages: all, revertMessageID: "msg_2a" })).toMatchObject({
+      canRedo: true,
+      canUndo: true,
+    })
+  })
 })
 
 describe("selectCursorAfterRevert", () => {

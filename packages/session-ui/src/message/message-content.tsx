@@ -56,6 +56,8 @@ import type {
   SessionMessageUser,
 } from "@opencode/client/promise"
 import type { SessionUserActions, SessionUserAttachmentReference, SessionUserComment } from "../actions"
+import { AssistantForkAction, AssistantRevertAction } from "./assistant-step-actions"
+import { usePartActions } from "./part-actions-context"
 import { agentLabel } from "./agent-label"
 import { isInterruptedError } from "../timeline/turn-phase-machine"
 import { attached, typeLabel } from "../components/message-file"
@@ -1135,6 +1137,15 @@ export function AssistantTextContent(props: {
   })
 
   const copy = createCopyFeedback()
+  const partActions = usePartActions()
+  const [menuOpen, setMenuOpen] = createSignal(false)
+  const completed = () => props.message.time.completed !== undefined
+  const stepSessionID = () => partActions?.sessionID()
+  const stepMessageID = () => partActions?.messageID() ?? props.message.id
+  const stepActions = () => partActions?.actions()
+  const showStepActions = () =>
+    Boolean(completed() && stepSessionID() && (stepActions()?.fork || stepActions()?.revert))
+  const showFooter = () => props.showCopy || showStepActions()
 
   return (
     <Show when={props.text}>
@@ -1142,7 +1153,7 @@ export function AssistantTextContent(props: {
         <div data-slot="text-part-body">
           <PacedMarkdown text={props.text} cacheKey={props.id} streaming={props.message.time.completed === undefined} />
         </div>
-        <Show when={sources()} fallback={<Show when={props.showCopy}>{copyFooter()}</Show>}>
+        <Show when={sources()} fallback={<Show when={showFooter()}>{copyFooter()}</Show>}>
           {(value) => (
             <div data-slot="text-part-footer">
               <SourcesChip
@@ -1163,7 +1174,7 @@ export function AssistantTextContent(props: {
     return (
       <div
         data-slot="text-part-copy-wrapper"
-        data-keep-copy-visible={props.keepCopyVisible ? "" : undefined}
+        data-keep-copy-visible={props.keepCopyVisible || menuOpen() ? "" : undefined}
         data-interrupted={interrupted() ? "" : undefined}
       >
         <MessageActionButton
@@ -1174,7 +1185,34 @@ export function AssistantTextContent(props: {
           onClick={() => copy.copy(props.text)}
           aria-label={copy.copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyResponse")}
         />
-        <Show when={meta().length > 0}>
+        <Show when={completed() && stepSessionID()}>
+          {(sessionID) => (
+            <>
+              <Show when={stepActions()?.fork}>
+                {(fork) => (
+                  <AssistantForkAction
+                    sessionID={sessionID()}
+                    messageID={stepMessageID()}
+                    fork={fork()}
+                    onOpenChange={setMenuOpen}
+                  />
+                )}
+              </Show>
+              <Show when={stepActions()?.revert}>
+                {(revert) => (
+                  <AssistantRevertAction
+                    sessionID={sessionID()}
+                    messageID={stepMessageID()}
+                    nextMessageID={partActions?.nextMessageID()}
+                    revert={revert()}
+                    onOpenChange={setMenuOpen}
+                  />
+                )}
+              </Show>
+            </>
+          )}
+        </Show>
+        <Show when={props.showCopy && meta().length > 0}>
           <span data-slot="text-part-meta">
             <MetaItems items={meta()} slot="text-part" />
             <Show when={speed()}>

@@ -67,6 +67,8 @@ import type {
   SessionInboxUpdateOutput,
   SessionGenerateInput,
   SessionGenerateOutput,
+  SessionResumeInput,
+  SessionResumeOutput,
   SessionInterruptInput,
   SessionInterruptOutput,
   SessionBackgroundInput,
@@ -727,7 +729,7 @@ export function make(options: ClientOptions) {
           {
             method: "POST",
             path: `/api/session/${encodeURIComponent(input.sessionID)}/fork`,
-            body: { before: input["before"] },
+            body: { before: input["before"], after: input["after"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,
@@ -994,6 +996,17 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ).then((value) => value.data),
+      resume: (input: SessionResumeInput, requestOptions?: RequestOptions) =>
+        request<SessionResumeOutput>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/resume`,
+            successStatus: 204,
+            declaredStatuses: [400, 401, 404, 409],
+            empty: true,
+          },
+          requestOptions,
+        ),
       interrupt: (input: SessionInterruptInput, requestOptions?: RequestOptions) =>
         request<SessionInterruptOutput>(
           {

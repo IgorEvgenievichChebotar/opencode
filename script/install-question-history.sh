@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Install the x64 fork once. Future updates are handled by the executable itself.
-repo=IgorEvgenievichChebotar/opencode
+repo=igorch-dev/opencode
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] && grep -qw avx2 /proc/cpuinfo || {
   echo 'This release requires Linux x86-64 with AVX2.' >&2
   exit 1

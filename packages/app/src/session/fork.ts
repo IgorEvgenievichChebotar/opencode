@@ -71,7 +71,12 @@ export function createSessionForkController(options: SessionForkControllerOption
         done: Promise.withResolvers<boolean>(),
       })
       serverSDK.api.session
-        .fork({ sessionID: effect.sessionID, before: effect.messageID }, { signal: controller.signal })
+        .fork(
+          effect.mode === "after"
+            ? { sessionID: effect.sessionID, after: effect.messageID }
+            : { sessionID: effect.sessionID, before: effect.messageID },
+          { signal: controller.signal },
+        )
         .then(
           (session) => dispatch({ type: "fork.succeeded", attempt: effect.attempt, session }),
           (cause: unknown) =>
@@ -89,9 +94,11 @@ export function createSessionForkController(options: SessionForkControllerOption
 
     if (effect.type === "fork.open") {
       data.session.remember(effect.session)
-      const target = prompt.capture({ dir: base64Encode(effect.session.location.directory), id: effect.session.id })
-      target.set(effect.draft.prompt)
-      target.context.replace([...effect.draft.context])
+      if (effect.draft) {
+        const target = prompt.capture({ dir: base64Encode(effect.session.location.directory), id: effect.session.id })
+        target.set(effect.draft.prompt)
+        target.context.replace([...effect.draft.context])
+      }
       navigate(sessionHref(server.key, effect.session.id))
       settle(effect.attempt, true)
 
@@ -104,28 +111,33 @@ export function createSessionForkController(options: SessionForkControllerOption
     showToast({ title: language.t("common.requestFailed"), description: effect.message })
   }
 
-  const fork = (input: { sessionID: string; messageID: string }) => {
+  const fork = (input: { sessionID: string; messageID: string; mode?: "before" | "after" }) => {
     const message = data.session.message.get(input.sessionID, input.messageID)
 
-    if (message?.type !== "user") return Promise.resolve(false)
+    if (!message) return Promise.resolve(false)
 
+    const mode = input.mode ?? (message.type === "user" ? "before" : "after")
     // The prompt's paths are relative to the session it was sent in.
     const directory = data.session.get(input.sessionID)?.location.directory ?? location().directory
-    const context = extractPromptContext(message, { directory })
+    const context = mode === "before" && message.type === "user" ? extractPromptContext(message, { directory }) : undefined
     const before = machine()
 
     dispatch({
       type: "fork.requested",
       sessionID: input.sessionID,
       messageID: input.messageID,
-      draft: {
-        prompt: extractPromptFromMessage(message, {
-          directory,
-          attachmentName: language.t("common.attachment"),
-          sessionTitle: (id) => data.session.get(id)?.title,
-        }),
-        context: [...context.comments, ...context.files],
-      },
+      mode,
+      draft:
+        mode === "before" && message.type === "user" && context
+          ? {
+              prompt: extractPromptFromMessage(message, {
+                directory,
+                attachmentName: language.t("common.attachment"),
+                sessionTitle: (id) => data.session.get(id)?.title,
+              }),
+              context: [...context.comments, ...context.files],
+            }
+          : undefined,
     })
     const after = machine()
 
@@ -160,5 +172,5 @@ export function createSessionForkController(options: SessionForkControllerOption
 export function useSessionFork() {
   const controller = createSessionForkController({ surface: "inline" })
 
-  return (input: { sessionID: string; messageID: string }) => controller.fork(input)
+  return (input: { sessionID: string; messageID: string; mode?: "before" | "after" }) => controller.fork(input)
 }

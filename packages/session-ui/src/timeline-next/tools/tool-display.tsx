@@ -1,8 +1,9 @@
 import { useI18n } from "@opencode/ui/context/i18n"
-import { createMemo, Match, Show, Switch, type Component } from "solid-js"
+import { createMemo, createSignal, Match, Show, Switch, type Component } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { GenericTool } from "../../components/basic-tool"
 import { useData } from "../../context"
+import { AssistantStepMenu } from "../../message/assistant-step-actions"
 import { stoppedShell } from "../../tools/run-machine"
 import {
   sessionLink,
@@ -67,10 +68,21 @@ export function ToolDisplay(
   const error = createMemo(() => toolDisplayError(props))
   const stopped = createMemo(() => stoppedShell({ ...props, metadata: toolMetadata(props.metadata) }))
   const render = createMemo(() => tools.get(props.tool) ?? ToolRegistry.render(props.tool) ?? GenericTool)
+  const [menuOpen, setMenuOpen] = createSignal(false)
+  const completed = () => props.status !== "streaming" && props.status !== "running"
 
   return (
     <Show when={!hideQuestion()}>
-      <div data-component="tool-part-wrapper" data-timeline-part-id={props.id}>
+      <div
+        data-component="tool-part-wrapper"
+        data-timeline-part-id={props.id}
+        data-menu-open={menuOpen() ? "" : undefined}
+      >
+        <Show when={completed() && props.tool !== "question"}>
+          <div data-slot="tool-part-actions">
+            <AssistantStepMenu onOpenChange={setMenuOpen} />
+          </div>
+        </Show>
         <Switch>
           <Match when={stopped()}>
             {(stopped) => <Dynamic component={render()} {...props} output={stopped().output} />}

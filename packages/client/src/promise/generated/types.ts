@@ -3658,7 +3658,11 @@ export type SessionRemoveInput = { readonly sessionID: string }
 
 export type SessionRemoveOutput = void
 
-export type SessionForkInput = { readonly sessionID: string; readonly before?: string | undefined }
+export type SessionForkInput = {
+  readonly sessionID: string
+  readonly before?: string | undefined
+  readonly after?: string | undefined
+}
 
 export type SessionForkOutput = { data: SessionInfo }["data"]
 
@@ -3841,6 +3845,10 @@ export type SessionInboxUpdateOutput = void
 export type SessionGenerateInput = { readonly sessionID: string; readonly prompt: string }
 
 export type SessionGenerateOutput = SessionGenerateResponse["data"]
+
+export type SessionResumeInput = { readonly sessionID: string }
+
+export type SessionResumeOutput = void
 
 export type SessionInterruptInput = { readonly sessionID: string; readonly resume?: boolean | undefined }
 

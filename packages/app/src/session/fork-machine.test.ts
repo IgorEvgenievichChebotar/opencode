@@ -41,7 +41,14 @@ describe("transitionSessionFork", () => {
     const [first, second, other] = replay([request(), request(), request("msg_2")], createSessionForkState("dialog"))
 
     expect(first?.effects).toEqual([
-      { type: "fork.start", attempt: 1, sessionID: "ses_1", messageID: "msg_1", timeoutMs: FORK_TIMEOUT_MS },
+      {
+        type: "fork.start",
+        attempt: 1,
+        sessionID: "ses_1",
+        messageID: "msg_1",
+        mode: "before",
+        timeoutMs: FORK_TIMEOUT_MS,
+      },
     ])
     expect(second?.state).toBe(first!.state)
     expect(second?.effects).toEqual([])
@@ -92,7 +99,14 @@ describe("transitionSessionFork", () => {
     expect(opened?.state).toEqual({ status: "idle", surface: "inline", attempt: 1 })
     expect(opened?.effects).toEqual([{ type: "fork.open", attempt: 1, session: forked, draft }])
     expect(again?.effects).toEqual([
-      { type: "fork.start", attempt: 2, sessionID: "ses_1", messageID: "msg_2", timeoutMs: FORK_TIMEOUT_MS },
+      {
+        type: "fork.start",
+        attempt: 2,
+        sessionID: "ses_1",
+        messageID: "msg_2",
+        mode: "before",
+        timeoutMs: FORK_TIMEOUT_MS,
+      },
     ])
   })
 
@@ -148,5 +162,27 @@ describe("transitionSessionFork", () => {
     expect(cancelled.effects).toEqual([{ type: "fork.cancel", attempt: 1 }])
     expect(navigated.state).toBe(opened.state)
     expect(navigated.effects).toEqual([])
+  })
+
+  test("forks after an assistant message without restoring a user prompt draft", () => {
+    const [started, opened] = replay(
+      [
+        { type: "fork.requested", sessionID: "ses_1", messageID: "msg_assistant", mode: "after" },
+        { type: "fork.succeeded", attempt: 1, session: forked },
+      ],
+      createSessionForkState("inline"),
+    )
+
+    expect(started?.effects).toEqual([
+      {
+        type: "fork.start",
+        attempt: 1,
+        sessionID: "ses_1",
+        messageID: "msg_assistant",
+        mode: "after",
+        timeoutMs: FORK_TIMEOUT_MS,
+      },
+    ])
+    expect(opened?.effects).toEqual([{ type: "fork.open", attempt: 1, session: forked, draft: undefined }])
   })
 })
