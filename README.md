@@ -1,6 +1,12 @@
 ## Question History edition
 
-[Download the latest fork release for Linux or Windows x64](https://github.com/igorch-dev/opencode/releases/latest). On Linux, you can also run [the one-time installer](script/install-question-history.sh) with Bash. On Windows, install the executable from the ZIP in the location used by your terminal. Both platforms require AVX2.
+[Download the latest fork release for Linux or Windows x64](https://github.com/igorch-dev/opencode/releases/latest). On Linux, run [the one-time installer](script/install-question-history.sh) with Bash:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/igorch-dev/opencode/question-history/script/install-question-history.sh | bash
+```
+
+On Windows, install the executable from the ZIP in the location used by your terminal. Both platforms require AVX2.
 
 Open an answered question from its card or `/timeline`, then choose **Fork** or **Revert**. Use **`/update`** in the terminal UI or **`opencode upgrade`** in the shell for subsequent releases. Builds with versions ending in `-question.N` use this repository’s release channel. The fork checks the stable upstream release every six hours. A merge conflict or a failed build leaves the last published release available.
 
