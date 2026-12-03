@@ -15,7 +15,17 @@ export type SessionForkDraft = {
   readonly context: readonly ContextItem[]
 }
 
-export type SessionForkMode = "before" | "after"
+/** What a fork keeps: the whole history, or the history before/after a message. */
+export type SessionForkTarget =
+  | { readonly type: "full" }
+  | { readonly type: "before"; readonly messageID: string }
+  | { readonly type: "after"; readonly messageID: string }
+
+/** A fork's target with what its composer gets back: nothing for full/after/assistant, the prompt for a user prompt's before-fork. */
+export type SessionForkBoundary =
+  | { readonly type: "full" }
+  | { readonly type: "before"; readonly messageID: string; readonly draft?: SessionForkDraft }
+  | { readonly type: "after"; readonly messageID: string }
 
 export type SessionForkState =
   | { readonly status: "idle"; readonly surface: SessionForkSurface; readonly attempt: number }
@@ -24,9 +34,7 @@ export type SessionForkState =
       readonly surface: SessionForkSurface
       readonly attempt: number
       readonly sessionID: string
-      readonly messageID: string
-      readonly mode: SessionForkMode
-      readonly draft?: SessionForkDraft
+      readonly boundary: SessionForkBoundary
     }
   | { readonly status: "closed"; readonly surface: SessionForkSurface; readonly attempt: number }
 
@@ -34,9 +42,7 @@ export type SessionForkEvent =
   | {
       readonly type: "fork.requested"
       readonly sessionID: string
-      readonly messageID: string
-      readonly mode?: SessionForkMode
-      readonly draft?: SessionForkDraft
+      readonly boundary: SessionForkBoundary
     }
   | { readonly type: "fork.succeeded"; readonly attempt: number; readonly session: SessionInfo }
   | { readonly type: "fork.failed"; readonly attempt: number; readonly message: string }
@@ -51,8 +57,10 @@ export type SessionForkEffect =
       readonly type: "fork.start"
       readonly attempt: number
       readonly sessionID: string
-      readonly messageID: string
-      readonly mode: SessionForkMode
+      /** The message the fork ends before, or undefined to copy full history / use `after`. */
+      readonly before: string | undefined
+      /** The message the fork includes through, when branching after a step. */
+      readonly after?: string
       readonly timeoutMs: number
     }
   /** Ends a run nobody waits for any more: aborts its request and resolves its caller with false. */
@@ -61,7 +69,7 @@ export type SessionForkEffect =
       readonly type: "fork.open"
       readonly attempt: number
       readonly session: SessionInfo
-      readonly draft?: SessionForkDraft
+      readonly draft: SessionForkDraft | undefined
     }
   | { readonly type: "fork.fail"; readonly attempt: number; readonly message?: string }
   | { readonly type: "dialog.close" }
@@ -103,7 +111,6 @@ export function transitionSessionFork(state: SessionForkState, event: SessionFor
     // One fork at a time: a second Enter, click or row waits for the first to settle.
     if (state.status !== "idle") return unchanged(state)
     const attempt = state.attempt + 1
-    const mode = event.mode ?? "before"
 
     return {
       state: {
@@ -111,17 +118,15 @@ export function transitionSessionFork(state: SessionForkState, event: SessionFor
         surface: state.surface,
         attempt,
         sessionID: event.sessionID,
-        messageID: event.messageID,
-        mode,
-        draft: event.draft,
+        boundary: event.boundary,
       },
       effects: [
         {
           type: "fork.start",
           attempt,
           sessionID: event.sessionID,
-          messageID: event.messageID,
-          mode,
+          before: event.boundary.type === "before" ? event.boundary.messageID : undefined,
+          ...(event.boundary.type === "after" ? { after: event.boundary.messageID } : {}),
           timeoutMs: FORK_TIMEOUT_MS,
         },
       ],
@@ -137,7 +142,7 @@ export function transitionSessionFork(state: SessionForkState, event: SessionFor
       type: "fork.open",
       attempt: state.attempt,
       session: event.session,
-      draft: state.draft,
+      draft: state.boundary.type === "before" ? state.boundary.draft : undefined,
     }
 
     if (state.surface === "inline") return { state: idle, effects: [open] }
@@ -164,8 +169,12 @@ export function transitionSessionFork(state: SessionForkState, event: SessionFor
 export function selectSessionForkView(state: SessionForkState) {
   return {
     disabled: state.status !== "idle",
-    pendingMessageID: state.status === "forking" ? state.messageID : undefined,
+    pending: state.status === "forking" ? forkTarget(state.boundary) : undefined,
   }
+}
+
+function forkTarget(boundary: SessionForkBoundary): SessionForkTarget {
+  return boundary.type === "before" ? { type: "before", messageID: boundary.messageID } : boundary
 }
 
 function cancel(state: SessionForkState): SessionForkEffect[] {

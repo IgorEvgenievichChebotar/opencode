@@ -4,7 +4,9 @@ import type { artworkNames } from "../catalog"
 type ArtworkName = ReturnType<typeof artworkNames>[number]
 
 export const iconUsageByFile = {
-  "packages/app/src/automations/view.tsx": ["clock", "warning"],
+  "packages/app/src/automations/code-block.tsx": ["check", "copy"],
+  "packages/app/src/automations/route.tsx": ["clock", "close", "fill-triangle-down", "magnifying-glass", "plus"],
+  "packages/app/src/automations/view.tsx": ["code", "comment", "prompt", "terminal"],
   "packages/app/src/composer/attachments/uploads.tsx": ["close"],
   "packages/app/src/composer/composer.tsx": ["chevron-down"],
   "packages/app/src/composer/dropzone.tsx": ["arrow-up"],
@@ -60,6 +62,7 @@ export const iconUsageByFile = {
   "packages/app/src/new-session/workspace/selector.tsx": ["chevron-down", "outline-worktree"],
   "packages/app/src/providers/connect/controller.ts": ["circle-check"],
   "packages/app/src/providers/connect/dialog.tsx": [
+    "arrow-up-right",
     "check",
     "chevron-right",
     "circle-ban-sign",
@@ -87,6 +90,7 @@ export const iconUsageByFile = {
     "terminal",
   ],
   "packages/app/src/providers/models/manage.tsx": ["close", "magnifying-glass", "plus"],
+  "packages/app/src/providers/models/picker-header.tsx": ["chevron-down"],
   "packages/app/src/providers/models/provider-group.tsx": ["chevron-down", "outline-dots"],
   "packages/app/src/providers/models/select-dialog.tsx": [
     "arrow-up-right",
@@ -119,6 +123,7 @@ export const iconUsageByFile = {
   "packages/app/src/session/composer/region.tsx": ["arrow-up", "reset"],
   "packages/app/src/session/composer/subagent-bar.tsx": ["check", "close"],
   "packages/app/src/session/header/session-header-actions.tsx": ["layout-right", "layout-right-full"],
+  "packages/app/src/session/lab-model.tsx": ["folder"],
   "packages/app/src/session/requests/session-permission-dock.tsx": ["warning"],
   "packages/app/src/session/requests/session-question-dock-classic.tsx": [
     "arrow-right",
@@ -142,14 +147,15 @@ export const iconUsageByFile = {
     "settings-gear",
   ],
   "packages/app/src/session/session-reference-menu.tsx": ["circle-check"],
-  "packages/app/src/session/story-model.tsx": ["folder"],
   "packages/app/src/session/timeline/message-timeline.tsx": ["outline-dots"],
   "packages/app/src/session/timeline/quote.tsx": ["outline-quote"],
   "packages/app/src/session/timeline/search-bar.tsx": ["chevron-down", "close", "magnifying-glass"],
+  "packages/app/src/settings/appearance/theme-picker.tsx": ["check", "chevron-down", "close", "magnifying-glass"],
   "packages/app/src/settings/general/general.tsx": ["arrow-up-right"],
   "packages/app/src/settings/general/interface-mode.tsx": ["check"],
   "packages/app/src/settings/keybinds/keybinds.tsx": ["plus"],
-  "packages/app/src/settings/navigation.tsx": ["arrow-left", "chevron-down"],
+  "packages/app/src/settings/models/models.tsx": ["chevron-down"],
+  "packages/app/src/settings/navigation.tsx": ["arrow-left", "chevron-down", "outline-square-arrow"],
   "packages/app/src/settings/pages.ts": [
     "appearance",
     "extensions",
@@ -187,6 +193,10 @@ export const iconUsageByFile = {
   "packages/app/src/settings/workspaces/workspaces.tsx": ["check", "chevron-down", "outline-dots", "trash"],
   "packages/app/src/shell/errors/error.tsx": ["discord"],
   "packages/app/src/shell/mobile-panel-drawer.tsx": ["arrow-left"],
+  "packages/app/src/shell/navigation/customize-menu.tsx": ["sliders"],
+  "packages/app/src/shell/navigation/list.tsx": ["edit", "fill-triangle-down", "magnifying-glass", "server"],
+  "packages/app/src/shell/navigation/row.tsx": ["branch", "outline-worktree", "pin", "plus", "server"],
+  "packages/app/src/shell/navigation/tabs.tsx": ["chevron-down", "outline-dots", "plus"],
   "packages/app/src/shell/notifications/toast.tsx": ["check"],
   "packages/app/src/shell/sidebar-toggle.tsx": ["layout-left", "layout-left-full"],
   "packages/app/src/shell/titlebar/auto-tab-sections.tsx": ["fill-triangle-down", "server"],
@@ -341,6 +351,7 @@ export const iconUsageByFile = {
   "packages/session-ui/src/timeline-next/compaction.tsx": ["archive"],
   "packages/session-ui/src/timeline-next/event-row.tsx": ["task"],
   "packages/session-ui/src/timeline-next/row.tsx": ["circle-ban-sign", "warning"],
+  "packages/session-ui/src/timeline-next/tools/codemode-tools.tsx": ["glasses"],
   "packages/session-ui/src/timeline-next/tools/context-group.tsx": ["glasses"],
   "packages/session-ui/src/timeline-next/tools/explore.tsx": [
     "bullet-list",
@@ -349,6 +360,7 @@ export const iconUsageByFile = {
     "select-element",
   ],
   "packages/session-ui/src/timeline-next/tools/patch.tsx": ["chevron-grabber-vertical"],
+  "packages/session-ui/src/timeline-next/tools/script.tsx": ["code", "terminal"],
   "packages/session-ui/src/timeline-next/tools/shell.tsx": ["terminal"],
   "packages/session-ui/src/timeline-next/tools/thought.tsx": ["mcp"],
   "packages/session-ui/src/timeline/session-timeline-row.tsx": ["circle-ban-sign", "warning"],

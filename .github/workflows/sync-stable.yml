@@ -30,21 +30,76 @@ jobs:
           git fetch --no-tags https://github.com/anomalyco/opencode.git "refs/tags/v$version"
           upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
           if ! git merge-base --is-ancestor "$upstream" HEAD; then
+            # Upstream cuts sibling release tags that are not direct ancestors of each other, so find the
+            # last stable release tag merged into this branch to distinguish fork changes from upstream churn.
+            git fetch --tags https://github.com/anomalyco/opencode.git 'refs/tags/v[0-9]*.[0-9]*.[0-9]*:refs/tags/v[0-9]*.[0-9]*.[0-9]*' || true
+            prev_tag=$(git tag --merged HEAD 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1 || true)
+            prev_base=$(git rev-parse "${prev_tag}^{commit}" 2>/dev/null || git merge-base HEAD "$upstream")
+
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git merge --no-ff --no-commit "$upstream" || test -f .git/MERGE_HEAD
-            # CI and release credentials belong to the fork. Keep its workflow definitions.
-            git restore --source=HEAD --staged --worktree -- .github/workflows
-            # The client is generated from the merged protocol. Resolve changes to generated
-            # files by running the generator, even when both sides touched the same endpoint.
+
             generated=(packages/client/src/effect/api packages/client/src/effect/generated packages/client/src/promise/generated)
-            git restore --source="$upstream" --staged --worktree -- "${generated[@]}"
+            python3 - "$prev_base" "$upstream" "${generated[@]}" <<'PY'
+          import os, subprocess, sys, tempfile
+
+          prev_base, upstream, *gen_prefixes = sys.argv[1:]
+          keep_workflows = {
+              ".github/workflows/question-history-release.yml",
+              ".github/workflows/sync-stable.yml",
+          }
+
+          def exists_at(ref: str, path: str) -> bool:
+              return subprocess.run(["git", "cat-file", "-e", f"{ref}:{path}"], capture_output=True).returncode == 0
+
+          def take_ref(ref: str, path: str) -> None:
+              if exists_at(ref, path):
+                  subprocess.run(["git", "checkout", ref, "--", path], check=True)
+              else:
+                  subprocess.run(["git", "rm", "-f", "--", path], check=True)
+
+          # Keep fork-owned workflows untouched when upstream did not conflict, and take upstream for all others.
+          for path in keep_workflows:
+              take_ref("HEAD", path)
+
+          unmerged = sorted(set(subprocess.check_output(["git", "diff", "--name-only", "--diff-filter=U"], text=True).splitlines()))
+          unresolved = []
+          for path in unmerged:
+              if path in keep_workflows:
+                  take_ref("HEAD", path)
+                  continue
+              if path.startswith(".github/workflows/") or any(path.startswith(p + "/") for p in gen_prefixes):
+                  take_ref(upstream, path)
+                  continue
+              changed_in_fork = subprocess.run(["git", "diff", "--quiet", prev_base, "HEAD", "--", path]).returncode != 0
+              if not changed_in_fork:
+                  take_ref(upstream, path)
+                  continue
+              if exists_at("HEAD", path) and exists_at(prev_base, path) and exists_at(upstream, path):
+                  with tempfile.TemporaryDirectory() as d:
+                      p0, p1, p2 = os.path.join(d, "head"), os.path.join(d, "base"), os.path.join(d, "up")
+                      open(p0, "wb").write(subprocess.check_output(["git", "show", f"HEAD:{path}"]))
+                      open(p1, "wb").write(subprocess.check_output(["git", "show", f"{prev_base}:{path}"]))
+                      open(p2, "wb").write(subprocess.check_output(["git", "show", f"{upstream}:{path}"]))
+                      m = subprocess.run(["git", "merge-file", "-p", p0, p1, p2], capture_output=True)
+                      if m.returncode == 0:
+                          os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                          open(path, "wb").write(m.stdout)
+                          subprocess.run(["git", "add", "--", path], check=True)
+                          continue
+              unresolved.append(path)
+
+          if unresolved:
+              print("Unresolved fork conflicts:\n" + "\n".join(unresolved), file=sys.stderr)
+              sys.exit(1)
+          PY
+
             test -z "$(git diff --name-only --diff-filter=U)" || { git diff --name-only --diff-filter=U; exit 1; }
             pm=$(node -p "require('./package.json').packageManager")
             [[ "$pm" =~ ^bun@[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            npm exec --yes --package="$pm" --call 'bun install --frozen-lockfile && cd packages/client && bun run generate'
-            git add -- "${generated[@]}"
-            git diff --cached --check
+            npm exec --yes --package="$pm" --call 'bun install --frozen-lockfile && cd packages/client && bun run generate && cd ../ui && bun run generate:icon-usage'
+            git add -- "${generated[@]}" packages/ui/src/icons/icon/icon-usage.generated.ts
             git commit -m "chore: merge upstream v$version"
             git push origin HEAD:question-history
           fi

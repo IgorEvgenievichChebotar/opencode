@@ -85,12 +85,6 @@ export class CompactionConflictError extends Schema.TaggedError<CompactionConfli
   },
 ) {}
 
-/** Experimental: a requested session cwd that cannot be used, such as a missing directory or an unknown machine. */
-export class CwdError extends Schema.TaggedError<CwdError>()("Session.CwdError", {
-  cwd: Schema.String,
-  message: Schema.String,
-}) {}
-
 export class BusyError extends Schema.TaggedError<BusyError>()("Session.BusyError", {
   sessionID: SessionSchema.ID,
 }) {}
@@ -116,3 +110,11 @@ export class QuestionRevisionError extends Schema.TaggedError<QuestionRevisionEr
     message: Schema.String,
   },
 ) {}
+
+export class ClosedError extends Schema.TaggedError<ClosedError>()("Session.ClosedError", {
+  sessionID: SessionSchema.ID,
+}) {
+  override get message() {
+    return `Session is closed and read-only: ${this.sessionID}`
+  }
+}

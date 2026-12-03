@@ -13,6 +13,7 @@ import { TextInput } from "@opencode/ui/text-input"
 import { useLanguage } from "@/runtime/i18n/language"
 import { createSessionForkController } from "@/session/fork"
 import { DialogQuestionRevision } from "./question-revision-dialog"
+import type { SessionForkTarget } from "@/session/fork-machine"
 import "@/shell/commands/dialog.css"
 import "@/shell/palette-menu.css"
 import "@/shell/search-list.css"
@@ -126,6 +127,22 @@ function toForkableEntries(messages: ReadonlyArray<SessionMessageInfo>): Forkabl
   return result.reverse()
 }
 
+interface ForkOption {
+  id: string
+  text: string
+  time?: string
+  target: SessionForkTarget
+  messageID?: string
+  question?: ForkableMessage["question"]
+}
+
+// Message IDs start with `msg_`, so the full-session row's key never matches one.
+const FULL_SESSION_KEY = "full"
+
+function targetKey(target: SessionForkTarget) {
+  return target.type === "full" ? FULL_SESSION_KEY : target.messageID
+}
+
 function formatTime(date: Date): string {
   return date.toLocaleTimeString(undefined, { timeStyle: "short" })
 }
@@ -150,35 +167,37 @@ export const DialogFork: Component = () => {
     return toForkableEntries(data.session.message.list(sessionID))
   })
 
-  const handleSelect = (id: string) => {
+  const handleSelect = (target: SessionForkTarget) => {
     const sessionID = params.id
-    const item = messages().find((entry) => entry.id === id)
-    if (!sessionID || !item) return
-    if (item.question) {
-      const q = item.question
-      dialog.show(() => (
-        <DialogQuestionRevision
-          input={{
-            sessionID,
-            messageID: item.messageID ?? item.id,
-            callID: q.callID,
-            questions: q.questions,
-            answers: q.answers,
-            mode: "fork",
-          }}
-        />
-      ))
-      return
-    }
-    void fork.fork({ sessionID, messageID: item.messageID ?? item.id, mode: item.mode ?? "before" })
+
+    if (sessionID) void fork.fork({ sessionID, target })
+  }
+
+  const handleQuestion = (item: ForkableMessage) => {
+    const sessionID = params.id
+    if (!sessionID || !item.question) return
+    const q = item.question
+    dialog.show(() => (
+      <DialogQuestionRevision
+        input={{
+          sessionID,
+          messageID: item.messageID ?? item.id,
+          callID: q.callID,
+          questions: q.questions,
+          answers: q.answers,
+          mode: "fork",
+        }}
+      />
+    ))
   }
 
   return (
     <ForkDialog
       messages={messages()}
       disabled={fork.view().disabled}
-      pendingMessageID={fork.view().pendingMessageID}
+      pending={fork.view().pending}
       onSelect={handleSelect}
+      onQuestion={handleQuestion}
     />
   )
 }
@@ -186,17 +205,54 @@ export const DialogFork: Component = () => {
 export function ForkDialog(props: {
   messages: ForkableMessage[]
   disabled?: boolean
-  pendingMessageID?: string
-  onSelect: (messageID: string) => void
+  pending?: SessionForkTarget
+  onSelect: (target: SessionForkTarget) => void
+  onQuestion?: (item: ForkableMessage) => void
 }) {
   const language = useLanguage()
 
-  const select = (item: ForkableMessage | undefined) => {
-    if (item && !props.disabled) props.onSelect(item.id)
+  // As in the TUI, "Full session" sits above the prompts, newest first, so a bare Enter forks the whole session.
+  const options = createMemo((): ForkOption[] =>
+    props.messages.length === 0
+      ? []
+      : [
+          { id: FULL_SESSION_KEY, text: language.t("dialog.fork.full"), target: { type: "full" } },
+          ...props.messages.map(
+            (message): ForkOption => ({
+              id: message.id,
+              text: message.text,
+              time: message.time,
+              messageID: message.messageID,
+              question: message.question,
+              target: {
+                type: message.mode ?? "before",
+                messageID: message.messageID ?? message.id,
+              },
+            }),
+          ),
+        ],
+  )
+
+  const pendingKey = () => (props.pending ? targetKey(props.pending) : undefined)
+
+  const select = (item: ForkOption | undefined) => {
+    if (!item || props.disabled) return
+    if (item.question && props.onQuestion) {
+      props.onQuestion({
+        id: item.id,
+        messageID: item.messageID,
+        mode: item.target.type === "after" ? "after" : "before",
+        text: item.text,
+        time: item.time ?? "",
+        question: item.question,
+      })
+      return
+    }
+    props.onSelect(item.target)
   }
 
   const list = useFilteredList({
-    items: () => props.messages,
+    items: options,
     key: (x) => x.id,
     filterKeys: ["text"],
     onSelect: select,
@@ -212,7 +268,7 @@ export function ForkDialog(props: {
       return
     }
 
-    // The pointer leaving the rows clears the highlight, so Enter then forks from the newest match.
+    // The pointer leaving the rows clears the highlight, so Enter then forks from the first match.
     if (event.key === "Enter" && !event.isComposing && !list.active()) {
       event.preventDefault()
       select(list.flat()[0])
@@ -275,7 +331,7 @@ export function ForkDialog(props: {
                     type="button"
                     role="option"
                     aria-selected={list.active() === item.id}
-                    aria-busy={props.pendingMessageID === item.id || undefined}
+                    aria-busy={pendingKey() === item.id || undefined}
                     disabled={props.disabled}
                     data-option-key={item.id}
                     data-active={list.active() === item.id ? "" : undefined}
@@ -292,7 +348,7 @@ export function ForkDialog(props: {
                       </span>
                     </span>
                     <span class="search-list-trailing" dir="auto">
-                      <Show when={props.pendingMessageID === item.id} fallback={item.time}>
+                      <Show when={pendingKey() === item.id} fallback={item.time}>
                         <Loader class="size-3 shrink-0" />
                       </Show>
                     </span>

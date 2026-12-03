@@ -13,8 +13,10 @@ import {
   createSessionForkState,
   selectSessionForkView,
   transitionSessionFork,
+  type SessionForkBoundary,
   type SessionForkEffect,
   type SessionForkEvent,
+  type SessionForkTarget,
 } from "./fork-machine"
 
 export type SessionForkControllerOptions =
@@ -22,8 +24,9 @@ export type SessionForkControllerOptions =
   | { readonly surface: "dialog"; readonly closing: Accessor<boolean>; readonly onClose: () => void }
 
 /**
- * Forks a session before one of its prompts: the new session keeps the history above the prompt, opens, and has the
- * prompt back in its composer to edit and send. One fork runs at a time; `fork` resolves to whether it opened.
+ * Forks a session, whole or before one of its prompts. A fork before a prompt keeps the history above it, opens, and
+ * has the prompt back in its composer to edit and send; a full fork keeps every message and opens with an empty
+ * composer. One fork runs at a time; `fork` resolves to whether it opened.
  */
 export function createSessionForkController(options: SessionForkControllerOptions) {
   const navigate = useNavigate()
@@ -72,9 +75,9 @@ export function createSessionForkController(options: SessionForkControllerOption
       })
       serverSDK.api.session
         .fork(
-          effect.mode === "after"
-            ? { sessionID: effect.sessionID, after: effect.messageID }
-            : { sessionID: effect.sessionID, before: effect.messageID },
+          effect.after
+            ? { sessionID: effect.sessionID, after: effect.after }
+            : { sessionID: effect.sessionID, before: effect.before },
           { signal: controller.signal },
         )
         .then(
@@ -111,34 +114,39 @@ export function createSessionForkController(options: SessionForkControllerOption
     showToast({ title: language.t("common.requestFailed"), description: effect.message })
   }
 
-  const fork = (input: { sessionID: string; messageID: string; mode?: "before" | "after" }) => {
-    const message = data.session.message.get(input.sessionID, input.messageID)
+  const boundary = (sessionID: string, target: SessionForkTarget): SessionForkBoundary | undefined => {
+    if (target.type === "full") return target
+    const message = data.session.message.get(sessionID, target.messageID)
 
-    if (!message) return Promise.resolve(false)
+    if (!message) return undefined
+    if (target.type === "after") return { type: "after", messageID: target.messageID }
+    if (message.type !== "user") return { type: "before", messageID: target.messageID }
 
-    const mode = input.mode ?? (message.type === "user" ? "before" : "after")
     // The prompt's paths are relative to the session it was sent in.
-    const directory = data.session.get(input.sessionID)?.location.directory ?? location().directory
-    const context = mode === "before" && message.type === "user" ? extractPromptContext(message, { directory }) : undefined
+    const directory = data.session.get(sessionID)?.location.directory ?? location().directory
+    const context = extractPromptContext(message, { directory })
+
+    return {
+      type: "before",
+      messageID: target.messageID,
+      draft: {
+        prompt: extractPromptFromMessage(message, {
+          directory,
+          attachmentName: language.t("common.attachment"),
+          sessionTitle: (id) => data.session.get(id)?.title,
+        }),
+        context: [...context.comments, ...context.files],
+      },
+    }
+  }
+
+  const fork = (input: { sessionID: string; target: SessionForkTarget }) => {
+    const resolved = boundary(input.sessionID, input.target)
+
+    if (!resolved) return Promise.resolve(false)
     const before = machine()
 
-    dispatch({
-      type: "fork.requested",
-      sessionID: input.sessionID,
-      messageID: input.messageID,
-      mode,
-      draft:
-        mode === "before" && message.type === "user" && context
-          ? {
-              prompt: extractPromptFromMessage(message, {
-                directory,
-                attachmentName: language.t("common.attachment"),
-                sessionTitle: (id) => data.session.get(id)?.title,
-              }),
-              context: [...context.comments, ...context.files],
-            }
-          : undefined,
-    })
+    dispatch({ type: "fork.requested", sessionID: input.sessionID, boundary: resolved })
     const after = machine()
 
     if (after === before || after.status !== "forking") return Promise.resolve(false)
@@ -172,5 +180,9 @@ export function createSessionForkController(options: SessionForkControllerOption
 export function useSessionFork() {
   const controller = createSessionForkController({ surface: "inline" })
 
-  return (input: { sessionID: string; messageID: string; mode?: "before" | "after" }) => controller.fork(input)
+  return (input: { sessionID: string; messageID: string; mode?: "before" | "after" }) =>
+    controller.fork({
+      sessionID: input.sessionID,
+      target: { type: input.mode ?? "before", messageID: input.messageID },
+    })
 }

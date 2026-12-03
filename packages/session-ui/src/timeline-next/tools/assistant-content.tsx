@@ -11,6 +11,7 @@ import {
   currentToolOutput,
 } from "../../message/current-tool-state"
 import type { TurnSources } from "../../sources/sources"
+import { findSourceExecute } from "../codemode"
 import { toolRule } from "../rules"
 import { toolStopped } from "../../timeline/facts"
 import { ThoughtRow } from "./thought"
@@ -35,6 +36,7 @@ export function AssistantContent(props: {
   toolOpen?: boolean
   onToolOpenChange?: (open: boolean) => void
   onContentRendered?: () => void
+  flattenCodeMode?: boolean
 }) {
   return (
     <PartActionsProvider
@@ -90,6 +92,8 @@ export function AssistantContent(props: {
               deferContent
               virtualizeDiff={false}
               onContentRendered={props.onContentRendered}
+              flattenCodeMode={props.flattenCodeMode}
+              sourceExecute={findSourceExecute(props.message.content, tool())}
             />
           )}
         </Match>
